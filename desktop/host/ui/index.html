@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>BeeDazzle</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/mac.css"><!-- [mac] the Mac app's title bar and Settings sections -->
+<script type="module" src="/app.js"></script>
+<script type="module" src="/mac.js"></script><!-- [mac] after app.js -->
+</head>
+<body>
+<div class="titlebar" aria-hidden="true"></div>
+<div id="app" class="frame" hidden>
+  <aside class="side">
+    <div class="brand-row">
+      <button id="home" class="brand" type="button" title="All your changes" aria-label="BeeDazzle: all your changes"><img src="/icon.png" alt="" width="24" height="24"><span class="brand-name">BeeDazzle</span><span id="brand-version" class="brand-version"></span></button>
+      <button id="update-check" class="update-check" type="button" hidden></button>
+    </div>
+    <!-- In-app updates (desktop/host/updater.mjs): Update to …, Downloading, Restarting…, a failure and its retry. -->
+    <button id="update-pill" class="update-pill" type="button" hidden><span id="update-fill" class="update-fill" aria-hidden="true"></span><span id="update-text" class="update-text"></span></button>
+    <p id="update-why" class="update-why" role="status" hidden></p>
+    <label class="find">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.75" cy="8.75" r="5.25"/><path d="m12.75 12.75 3.75 3.75"/></svg>
+      <input id="find" type="search" placeholder="Find an app" aria-label="Find an app" autocomplete="off" spellcheck="false">
+      <kbd>Ctrl K</kbd>
+    </label>
+    <nav id="apps" class="apps" aria-label="Apps"></nav>
+    <div id="side-foot" class="side-foot glide">
+      <button id="another" class="row" type="button">
+        <span class="row-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg></span><span class="name">Another app</span>
+      </button>
+      <button id="open-settings" class="row" type="button">
+        <span class="row-icon"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="2.5"/><path d="M10 2.75v2M10 15.25v2M2.75 10h2M15.25 10h2M4.87 4.87l1.42 1.42M13.71 13.71l1.42 1.42M4.87 15.13l1.42-1.42M13.71 6.29l1.42-1.42"/></svg></span><span class="name">Settings</span>
+        <i id="settings-dot" class="attention" hidden></i>
+      </button>
+    </div>
+  </aside>
+
+  <main class="pane">
+    <div id="pairing" class="pairing" role="alertdialog" aria-labelledby="pair-title" aria-describedby="pair-text" hidden>
+      <div>
+        <strong id="pair-title">Chrome wants to connect</strong>
+        <p id="pair-text">Approve only if the BeeDazzle extension shows <span id="pair-code" class="pair-code"></span></p>
+      </div>
+      <button id="pair-deny" class="button" type="button">Not now</button>
+      <button id="pair-allow" class="button primary" type="button">Approve</button>
+    </div>
+    <div id="error" class="banner" role="alert" hidden>
+      <span id="error-text"></span>
+      <button id="restart" class="button" type="button" hidden>Restart</button>
+      <button id="error-dismiss" class="icon-button" type="button" aria-label="Dismiss">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"/></svg>
+      </button>
+    </div>
+
+    <section id="home-view" class="chat home" aria-labelledby="home-title" hidden>
+      <header class="head">
+        <span id="home-icon" class="home-icon" aria-hidden="true"></span>
+        <h1 id="home-title">Your changes</h1>
+        <p id="home-note" class="head-note"></p>
+        <div id="home-actions" class="head-actions"></div>
+      </header>
+      <div id="home-body" class="home-body"></div>
+    </section>
+
+    <section id="chat" class="chat" aria-labelledby="head-name">
+      <!-- The floating bee's box (/box): this chat, compact, for the app you were using. Its name switches to another app or websites. -->
+      <header id="box-head" class="box-head" hidden>
+        <span id="box-icon" class="app-icon large" aria-hidden="true"></span>
+        <button id="box-switch" class="box-who" type="button" title="Change another app, or websites"><strong id="box-name"></strong><small id="box-note"></small><svg class="box-switch-mark" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+        <button id="box-close" class="icon-button" type="button" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"/></svg></button>
+      </header>
+      <h1 id="box-title" class="box-title" hidden>What do you want to change?</h1>
+      <div id="box-picker" class="box-picker glide" role="group" aria-label="Choose what to change" hidden></div>
+      <header class="head">
+        <span id="head-icon" class="app-icon" aria-hidden="true"></span>
+        <h1 id="head-name"></h1>
+        <p id="head-note" class="head-note"></p>
+        <div id="head-actions" class="head-actions"></div>
+        <div id="app-menu" class="menu glide" role="menu" popover></div>
+      </header>
+      <div id="thread" class="thread" role="log" aria-live="polite" aria-label="Chat"></div>
+      <div id="box-foot" class="box-foot" hidden></div>
+      <form id="composer" class="composer" novalidate>
+        <div id="model-menu" class="menu model-menu glide" role="menu" aria-label="Agent and model" hidden></div>
+        <div id="mic-menu" class="menu model-menu mic-menu glide" role="menu" aria-label="Microphone" hidden></div>
+        <div id="dictate-card" class="dictate-card" role="dialog" aria-labelledby="dictate-title" hidden>
+          <strong id="dictate-title">Dictate with your voice</strong>
+          <p id="dictate-text"></p>
+          <div class="card-actions" id="dictate-actions"></div>
+        </div>
+        <div class="composer-box">
+          <div id="files" class="files"></div>
+          <textarea id="prompt" rows="1" maxlength="8000" aria-label="What should change"></textarea>
+          <div class="tools">
+            <label class="tool" title="Attach files">
+              <input id="file-input" type="file" multiple hidden>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4.5v11M4.5 10h11"/></svg>
+              <span class="sr">Attach files</span>
+            </label>
+            <canvas id="wave" class="wave" aria-hidden="true"></canvas>
+            <button id="model" class="model-trigger hide-listening" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="model-menu">
+              <span id="model-label"></span>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+            </button>
+            <div id="effort" class="effort hide-listening" role="radiogroup" aria-label="Thinking" title="How long the agent thinks" hidden>
+              <svg class="think" viewBox="0 0 20 20" aria-hidden="true"><path d="M7.75 14.25h4.5M8.5 16.75h3M10 3.25a4.75 4.75 0 0 0-2.9 8.5c.55.45.9 1.1.9 1.8v.2h4v-.2c0-.7.35-1.35.9-1.8a4.75 4.75 0 0 0-2.9-8.5Z"/></svg>
+              <span id="effort-bars" class="effort-bars"></span>
+              <span id="effort-label" class="effort-label" aria-hidden="true"></span>
+            </div>
+            <span id="composer-note" class="composer-note hide-listening" role="status"></span>
+            <span class="voice" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M3.5 8.5v3M6.75 6v8M10 3.5v13M13.25 6v8M16.5 8.5v3"/></svg></span>
+            <span class="mic-group">
+              <button id="dictate" class="tool" type="button" aria-label="Start dictation" aria-pressed="false">
+                <svg class="mic" viewBox="0 0 20 20" aria-hidden="true"><rect x="7.5" y="2.75" width="5" height="9" rx="2.5"/><path d="M15 9.5a5 5 0 0 1-10 0M10 14.5v2.75"/></svg>
+              </button>
+              <button id="mic-choose" class="tool mic-choose" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="mic-menu" aria-label="Choose a microphone" title="Microphone">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+              </button>
+            </span>
+            <button id="stop" class="send stop" type="button" aria-label="Stop" hidden>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5"/></svg>
+            </button>
+            <button id="send" class="send" type="submit" aria-label="Send">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5v-11M5 9.5l5-5 5 5"/></svg>
+              <span class="send-wait" aria-hidden="true"><i></i>Finishing…</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section id="settings" class="settings" aria-labelledby="settings-title" hidden>
+      <div class="settings-inner">
+        <h1 id="settings-title">Settings</h1>
+
+        <section class="setting" aria-labelledby="account-title">
+          <h2 id="account-title">Account</h2>
+          <div class="setting-row">
+            <p id="account-state" class="state-line"></p>
+            <div id="account-actions" class="card-actions"></div>
+          </div>
+          <p class="fine">Your changes to websites sync to every browser signed in to your BeeDazzle account. Dictation and mods from beedazzle.app use it too. Changes to apps, and your chats, stay on this computer unless you share a change.</p>
+        </section>
+
+        <section class="setting" aria-labelledby="ext-title">
+          <h2 id="ext-title">Chrome extension</h2>
+          <ul id="ext-state" class="rows links"></ul>
+          <ol id="ext-steps" class="steps">
+            <li>Add BeeDazzle to Chrome from the <button id="open-extension-store" class="link" type="button">Chrome Web Store</button>.</li>
+            <li>Keep this app open: the page that opens in Chrome connects to it by itself.</li>
+          </ol>
+        </section>
+
+        <section class="setting" aria-labelledby="agents-title">
+          <div class="setting-head"><h2 id="agents-title">Agents</h2><button id="agents-refresh" class="button small" type="button">Check again</button></div>
+          <p class="fine">BeeDazzle runs the agent you already use, with your own subscription. No API key.</p>
+          <ul id="agent-list" class="rows links"></ul>
+        </section>
+
+        <section class="setting" aria-labelledby="connect-title">
+          <h2 id="connect-title">Connect another agent</h2>
+          <p class="fine">Give another agent on this computer its own connection, so it can change your apps from its own chat while BeeDazzle runs.</p>
+          <form id="connect-form" class="inline-form">
+            <input id="connect-name" class="field" type="text" maxlength="80" value="My agent" aria-label="Agent name">
+            <button class="button primary" type="submit">Create and copy setup</button>
+          </form>
+          <div id="export" class="inline-form" hidden><button id="copy-config" class="button" type="button">Copy MCP JSON</button><button id="copy-http" class="button" type="button">Copy HTTP credentials</button></div>
+          <p id="copy-status" class="fine" role="status"></p>
+          <p id="activity" class="fine" hidden></p>
+          <ul id="connections-list" class="rows"></ul>
+        </section>
+
+        <section class="setting" aria-labelledby="app-title">
+          <h2 id="app-title">BeeDazzle</h2>
+          <label class="switch"><input id="autostart" type="checkbox" role="switch"><span class="track" aria-hidden="true"></span>Open BeeDazzle when I log in</label>
+          <label id="side-bee-row" class="switch" hidden><input id="side-bee" type="checkbox" role="switch"><span class="track" aria-hidden="true"></span>Show the floating bee</label>
+          <p id="side-bee-note" class="fine" hidden></p>
+          <div id="update-row" class="setting-row" hidden>
+            <p id="update-state" class="state-line"></p>
+            <div id="update-actions" class="card-actions"></div>
+          </div>
+          <label id="update-auto-row" class="switch" hidden><input id="update-auto" type="checkbox" role="switch"><span class="track" aria-hidden="true"></span>Update BeeDazzle by itself</label>
+          <p id="update-note" class="fine" hidden></p>
+          <label class="switch"><input id="analytics" type="checkbox" role="switch" aria-describedby="analytics-note"><span class="track" aria-hidden="true"></span>Share usage analytics</label>
+          <p id="analytics-note" class="fine">Sends anonymous counts of what you use (never what you type or the pages and apps you change) so we can make BeeDazzle better.<span id="analytics-off" hidden> This copy sends nothing either way: it runs from its source folder or has analytics turned off.</span></p>
+          <p class="fine">Closing this window keeps BeeDazzle running, so your changes come back whenever an app reopens.</p>
+          <div class="inline-form"><button id="quit" class="button" type="button">Quit BeeDazzle</button><span id="about" class="fine"></span></div>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+<!-- After #app: Electron applies drag areas in page order, so these buttons must come after the header's drag area or clicks on them move the window. -->
+<div id="window-controls" class="window-controls" hidden>
+  <button id="win-min" type="button" aria-label="Minimise" title="Minimise"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 10h9"/></svg></button>
+  <button id="win-max" type="button" aria-label="Maximise" title="Maximise"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="5.5" y="5.5" width="9" height="9" rx="1.5"/></svg></button>
+  <button id="win-close" type="button" aria-label="Close" title="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"/></svg></button>
+</div>
+<dialog id="viewer" class="viewer" aria-label="Screenshot">
+  <div class="viewer-top"><span id="viewer-caption" class="viewer-caption"></span><span id="viewer-count" class="viewer-count"></span>
+    <button id="viewer-close" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"/></svg></button></div>
+  <div class="viewer-stage">
+    <button id="viewer-prev" class="viewer-nav" type="button" aria-label="Previous screenshot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+    <img id="viewer-img" alt="">
+    <button id="viewer-next" class="viewer-nav" type="button" aria-label="Next screenshot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+  </div>
+</dialog>
+<!-- The mod hub's confirm (app.js renderOffer): a mod from beedazzle.app, pinned to one version, before it is installed. -->
+<dialog id="hub-offer" class="hub-offer" aria-labelledby="hub-offer-title" aria-describedby="hub-offer-meta">
+  <div class="hub-offer-top">
+    <span id="hub-offer-icon" aria-hidden="true"></span>
+    <div class="hub-offer-who"><h2 id="hub-offer-title"></h2><small id="hub-offer-meta"></small></div>
+    <button id="hub-offer-prev" class="icon-button" type="button" aria-label="Previous mod" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg></button>
+    <span id="hub-offer-count" class="viewer-count"></span>
+    <button id="hub-offer-next" class="icon-button" type="button" aria-label="Next mod" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 5 5 5-5 5"/></svg></button>
+    <button id="hub-offer-close" class="icon-button" type="button" aria-label="Not now" title="Not now"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 6 8 8M14 6l-8 8"/></svg></button>
+  </div>
+  <div id="hub-offer-body" class="hub-offer-body"></div>
+  <div id="hub-offer-foot" class="hub-offer-foot"></div>
+</dialog>
+<main id="gate" class="gate" hidden><img src="/icon.png" alt="" width="56" height="56"><h1>BeeDazzle</h1><p id="gate-text">Connecting…</p></main>
+</body>
+</html>

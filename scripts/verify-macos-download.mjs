@@ -1,0 +1,16 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+// The folder to check: dist/download, where the stage scripts put it, or the one given.
+const directory = path.resolve(process.argv[2] ?? path.join(import.meta.dirname, '../dist/download'));
+const manifest = JSON.parse(await fs.readFile(path.join(directory, 'macos-release.json'), 'utf8').catch(() => {
+  throw Error('Stage the Mac download first: npm run build:macos, then node scripts/stage-macos-download.mjs.');
+}));
+if (manifest.version !== '0.20.2' || manifest.architecture !== 'arm64' || manifest.file !== 'BeeDazzle-macOS-0.20.2-arm64.zip' || !/^[a-f0-9]{64}$/.test(manifest.sha256) || typeof manifest.notarized !== 'boolean') {
+  throw Error('Unexpected Mac release manifest; the website expects the tested 0.20.2 Apple Silicon preview.');
+}
+if (process.env.BEEDAZZLE_RELEASE_MODE === 'notarized' && !manifest.notarized) throw Error('A notarized release was requested, but the download is still an unnotarized preview.');
+const bytes = await fs.readFile(path.join(directory, manifest.file));
+if (createHash('sha256').update(bytes).digest('hex') !== manifest.sha256) throw Error('The Mac download does not match its SHA-256 manifest.');
+console.log(`Verified ${manifest.file} (${bytes.length} bytes).`);

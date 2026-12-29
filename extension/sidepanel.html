@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BeeDazzle</title>
+    <link rel="stylesheet" href="sidepanel.css" />
+    <link rel="stylesheet" href="featured-panel.css" />
+  </head>
+  <body>
+  <a href="quickpanel.html" style="display:block;padding:10px 16px;color:inherit">← Back to the panel</a>
+    <header>
+      <div class="brand"><img src="icons/cat-bee.png" width="24" height="24" alt="">BeeDazzle</div>
+      <div class="header-actions">
+        <button id="new-chat" class="ghost" type="button">New chat</button>
+        <button id="toggle-settings" class="ghost icon" type="button" aria-label="Settings" title="Settings">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="5" cy="4" r="1.7" fill="var(--bg)"/><circle cx="11" cy="8" r="1.7" fill="var(--bg)"/><circle cx="7" cy="12" r="1.7" fill="var(--bg)"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section id="banner" class="banner" hidden>
+      <p><strong>One more step.</strong> Chrome needs your OK before BeeDazzle can change pages.
+        On the page that opens, turn on <strong>Allow User Scripts</strong>, then come back here.</p>
+      <button id="open-details" class="primary" type="button">Open BeeDazzle settings in Chrome</button>
+    </section>
+
+    <section id="settings" class="settings" hidden>
+      <label for="brain">Who answers</label>
+      <select id="brain">
+        <option value="companion">Claude Code or Codex, through the BeeDazzle app</option>
+        <option value="cloud">Your agents, through your BeeDazzle account</option>
+        <option value="local">Your agents, through the local bridge (development)</option>
+        <option value="api">BeeDazzle AI, or your own API key</option>
+      </select>
+      <div id="cloud-fields">
+        <p id="cloud-state" class="hint"></p>
+        <div class="row">
+          <button id="link" class="primary" type="button">Link this browser</button>
+          <button id="unlink" class="ghost" type="button" hidden>Unlink</button>
+          <a id="dashboard" class="ghost-link" href="https://beedazzle.app/dashboard" target="_blank" rel="noreferrer">Dashboard</a>
+        </div>
+      </div>
+      <p id="local-hint" class="hint">Run <code>npm run bridge</code> in the BeeDazzle source folder, then connect your coding agent to
+        <code>http://127.0.0.1:8799/mcp</code>.</p>
+      <div id="api-fields">
+        <label for="provider">Provider</label>
+        <select id="provider"></select>
+        <div id="key-fields">
+          <label for="api-key" id="api-key-label">API key</label>
+          <input id="api-key" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false" />
+          <p class="hint">Get one at <a id="key-link" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com</a>.
+            It stays in this browser and is only sent to <span id="key-owner">Anthropic</span>.</p>
+        </div>
+        <div id="bee-fields" hidden>
+          <p class="hint">Uses your BeeDazzle account: free credits, or the keys you added on your
+            <a id="usage-link" href="https://beedazzle.app/dashboard/usage" target="_blank" rel="noreferrer">dashboard</a>.</p>
+          <div id="bee-sign-in" class="row bee-sign-in" hidden>
+            <button id="sign-in" class="primary" type="button">Sign in to BeeDazzle</button>
+            <span id="sign-in-state" class="hint"></span>
+          </div>
+        </div>
+        <label for="model">Model</label>
+        <select id="model"></select>
+        <p id="model-hint" class="hint" hidden></p>
+      </div>
+      <div class="row">
+        <button id="save-settings" class="primary" type="button">Save</button>
+        <button id="remove-key" class="ghost" type="button">Remove key</button>
+      </div>
+      <label class="check"><input type="checkbox" id="analytics" checked> Share usage analytics</label>
+      <p class="hint">Anonymous counts of what you use, never what you type or the pages you visit.
+        <a href="https://beedazzle.app/privacy" target="_blank" rel="noreferrer">Privacy policy</a></p>
+    </section>
+
+    <section class="site">
+      <div class="site-head">
+        <span id="site-host" class="site-host"></span>
+        <span id="site-count" class="site-count"></span>
+      </div>
+      <ul id="mod-list" class="mod-list"></ul>
+      <section id="featured" aria-label="Available from BeeDazzle" hidden></section>
+      <div id="featured-error" role="alert" hidden></div>
+    </section>
+
+    <main id="log" class="log" aria-live="polite">
+      <div id="empty" class="empty">
+        <span class="clawd" aria-hidden="true"></span>
+        <p class="lede">What should change on this page?</p>
+        <p>Ask BeeDazzle. Changes stay on the site until you turn them off.</p>
+        <div class="chips">
+          <button type="button" class="chip">Make this page dark</button>
+          <button type="button" class="chip">Hide everything except the main content</button>
+          <button type="button" class="chip">Make the text bigger and easier to read</button>
+        </div>
+      </div>
+    </main>
+
+    <div id="agent-status" class="agent-status" hidden></div>
+    <footer class="composer">
+      <textarea id="input" rows="2" placeholder="e.g. hide the sidebar"></textarea>
+      <button id="send" class="primary" type="button">Send</button>
+    </footer>
+
+    <script type="module" src="sidepanel.js"></script>
+  </body>
+</html>
+

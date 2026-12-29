@@ -1,0 +1,99 @@
+# BeeDazzle
+
+Change any website or desktop app by asking your AI agent. Changes stay until you turn them off.
+
+[![The BeeDazzle homepage, with its film](docs/screenshots/landing.png)](https://www.youtube.com/watch?v=13FRU7EFRRs)
+
+[Watch the film](https://www.youtube.com/watch?v=13FRU7EFRRs) (1:30)
+
+## Install
+
+You need [Claude Code](https://claude.com/claude-code) or [Codex](https://chatgpt.com/codex/), signed in. No API key.
+
+1. **Get the app.** [Download it](https://beedazzle.app/docs), or use a terminal:
+
+   | Computer | Command |
+   |---|---|
+   | macOS 13+, Apple Silicon | `curl -fsSL https://beedazzle.app/install-macos.sh \| bash -s -- --allow-unnotarized` |
+   | Linux, x64 | `curl -fsSL https://beedazzle.app/install-linux.sh \| bash` |
+   | Windows 10/11, x64 (PowerShell) | `irm https://beedazzle.app/install-windows.ps1 \| iex` |
+
+2. **Add the [Chrome extension](https://chromewebstore.google.com/detail/beedazzle/jmoopafffmkmfelghfnokdpeinhifgba)** to change websites. Keep the app open and it connects by itself. On a Mac, the app can also [change Safari and Chrome without it](desktop/README.md#safari-and-chrome).
+
+The Mac app isn't notarized yet and the Windows app isn't code-signed, so your computer may warn you.
+
+## Use it
+
+- **On a website:** press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>, or click the bee in Chrome.
+- **In an app:** pick it in the BeeDazzle window, or click the floating bee.
+
+Type or dictate what you want, like "make this page dark". **Undo** goes back one step, and every change has its own switch.
+
+| The app | The menu on a website |
+|---|---|
+| ![The BeeDazzle window, with each app's changes and their switches](docs/screenshots/window.png) | ![The menu over a page, with a request and the site's changes](docs/screenshots/menu.png) |
+
+## What it can change
+
+| | macOS | Linux | Windows |
+|---|:-:|:-:|:-:|
+| Websites | ✓ | ✓ | ✓ |
+| Apps built on web technology: Discord, Slack, VS Code, Obsidian, Spotify… | ✓ | ✓ | ✓ |
+| Native apps, like Calculator and Notepad | Built-in controls only | – | ✓ |
+
+Apps on disk are never modified. Web-based apps reopen once so BeeDazzle can connect to them, on your computer only.
+
+## Mods
+
+[beedazzle.app/mods](https://beedazzle.app/mods) has changes other people share. You can read a mod's code, install it, remix it or suggest a change. Some [come with the app](docs/SHOWCASE.md), like a 3D record store for Spotify and a SpaceX theme for Discord.
+
+## Account (optional)
+
+Sign in at [beedazzle.app](https://beedazzle.app) for:
+
+- **Sync:** your changes to websites on all your computers
+- **Other agents:** Gemini CLI, Cursor, Claude.ai, ChatGPT or anything that speaks MCP, at `https://api.beedazzle.app/mcp`
+- **BeeDazzle AI:** Claude and GPT models without your own agent ([pricing](https://beedazzle.app/pricing))
+- **Agent servers:** small Linux servers your agent can set up and run things on
+- **Dictation**, sharing mods, and a log of everything your agents did
+
+## How it works
+
+```
+ Claude Code / Codex ──▶ BeeDazzle app ──▶ your desktop apps
+                              │
+                              └──▶ Chrome extension ──▶ your tabs
+
+ Any other agent ──▶ api.beedazzle.app ──▶ Chrome extension ──▶ your tabs
+```
+
+A change is CSS or JavaScript saved for one site or app, and run each time it opens.
+
+## Develop
+
+This is the source of the desktop app and the Chrome extension. The website, dashboard and API behind
+[beedazzle.app](https://beedazzle.app) are not in this repo, and the app works without an account.
+
+Node 24.
+
+```sh
+npm install
+npm test             # the app and the extension
+npm run dev:window   # the app's window on demo data
+```
+
+For the extension, open `chrome://extensions`, turn on Developer mode and load the `extension/` folder.
+
+| Folder | What's in it |
+|---|---|
+| `extension/` | Chrome extension |
+| `desktop/` | The app: shared code, the Linux and Windows shell (`host/`), the Mac app (`*.swift`) |
+| `installers/` | The install scripts beedazzle.app serves, which the app also updates itself with |
+| `bridge/` | A local bridge from your agent to the extension, for development |
+| `scripts/`, `store/`, `test/` | Builds, the Chrome Web Store listing, tests |
+
+More: [builds and releases](docs/DEVELOPMENT.md) · [security](docs/SECURITY.md) · [analytics, and how to turn them off](docs/ANALYTICS.md) · [Mac app](desktop/README.md) · [Linux and Windows app](desktop/host/PLATFORMS.md) · [connecting an agent](desktop/CONNECTING.md)
+
+## License
+
+The code is [MIT](LICENSE). That doesn't cover the BeeDazzle name, logo and bee-cat art, or photos, fonts and other files from third parties, which keep their own terms.

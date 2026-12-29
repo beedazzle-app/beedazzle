@@ -1,0 +1,28 @@
+{
+  "name": "beedazzle",
+  "version": "0.6.0",
+  "private": true,
+  "type": "module",
+  "description": "The BeeDazzle desktop app and Chrome extension: change any website or desktop app by asking your AI agent.",
+  "scripts": {
+    "build": "esbuild node_modules/@anthropic-ai/sdk/index.mjs --bundle --format=esm --platform=browser --minify --outfile=extension/lib/anthropic.mjs",
+    "bridge": "node bridge/server.mjs",
+    "mcp": "node bridge/mcp-call.mjs",
+    "test:agent": "node test/agent-smoke.mjs",
+    "test": "npm run test:quickstart && node test/background.test.mjs && node test/model-picker.test.mjs && node test/providers.test.mjs",
+    "test:quickstart": "node --test test/macos-release.test.mjs test/linux-host.test.mjs test/mac-host.test.mjs test/linux-release.test.mjs test/windows-core.test.mjs test/windows-adapter.test.mjs test/windows-apps.test.mjs test/apps-inventory.test.mjs test/windows-release.test.mjs test/windows-native-engine.test.mjs test/windows-native-discovery.test.mjs test/games.test.mjs test/windows-kits.test.mjs test/injection.test.mjs test/companion.test.mjs test/native-host.test.mjs test/extension-app.test.mjs test/quickstart.test.mjs test/installed.test.mjs test/connected.test.mjs test/mac-apps.test.mjs test/engines.test.mjs test/attachments.test.mjs test/browser-routing.test.mjs test/mac-browser.test.mjs test/image-background.test.mjs test/native-policy.test.mjs test/generic-apps.test.mjs test/desktop-dictation.test.mjs test/publish-extension.test.mjs test/side-bee.test.mjs test/windows-foreground.test.mjs test/updater.test.mjs test/analytics-desktop.test.mjs test/analytics-extension.test.mjs test/hub-apps.test.mjs test/featured-shell.test.mjs test/featured-extension.test.mjs test/featured-companion.test.mjs test/minecraft.test.mjs test/record-assets.test.mjs",
+    "build:macos": "bash scripts/build-macos.sh",
+    "build:linux": "node scripts/build-linux.mjs",
+    "build:windows": "node scripts/build-windows.mjs",
+    "dev:window": "node desktop/host/dev/preview.mjs"
+  },
+  "devDependencies": {
+    "@anthropic-ai/sdk": "1.10.0",
+    "esbuild": "0.28.2",
+    "resedit": "3.1.1"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "license": "MIT"
+}
