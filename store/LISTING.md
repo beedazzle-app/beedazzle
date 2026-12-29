@@ -32,7 +32,7 @@ over by themselves. A new extension version goes out by uploading its `--store` 
 
 ## Package
 
-Upload `dist/beedazzle-0.13.0.zip`. Name, summary, version and icons come from the manifest.
+Upload `dist/beedazzle-0.14.0.zip`. Name, summary, version and icons come from the manifest.
 
 ## Store listing
 
