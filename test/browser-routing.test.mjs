@@ -17,6 +17,19 @@ test('Chrome selects the paired extension page and pins every operation to it', 
   await assert.rejects(bridge.invoke(target,'get_page',{tab_id:8}),/Unexpected/);
   await bridge.invoke(target,'undo',{});assert.equal(calls.at(-1).name,'undo');assert.equal(calls.at(-1).target.tabId,7);
 });
+test('a change that uses AI needs an extension that knows it', async () => {
+  let now = {content:JSON.stringify({protocol:'beedazzle-browser-1',tab_id:7,url:'https://example.com/'})}; const saved = [];
+  const relay = { call: async (name,input) => { if (name === '__current_tab') return now; saved.push(input); return {content:'saved'}; } };
+  const bridge = new BrowserBridge(relay,()=>true), target = {key:'browser:7:https://example.com',tabId:7};
+  const change = {name:'Plain',js:'await askAI("kind", "x")',ai:[{name:'kind',does:'sort',instructions:'What is it?',labels:['a','b']}]};
+  const old = await bridge.invoke(target,'save_mod',change);
+  assert(old.isError); assert.match(old.content,/Not saved.*older than AI/); assert.equal(saved.length,0);
+  await bridge.invoke(target,'save_mod',{name:'Green',css:'body{color:green}'}); assert.equal(saved.length,1);
+  now = {content:JSON.stringify({protocol:'beedazzle-browser-1',tab_id:7,url:'https://example.com/',ai:true})};
+  assert.equal((await bridge.invoke(target,'save_mod',change)).content,'saved');
+  now = {isError:true,content:'Open a regular website, not Chrome settings or the Web Store.'};
+  assert.equal((await bridge.invoke(target,'save_mod',change)).content,'saved');
+});
 test('the pinned page gets screenshots, input, JS and logs, but never another tab or the browser', async () => {
   const calls = [];
   const relay = { call: async (name,input,target,timeout) => { calls.push({name,input,target,timeout}); return name === '__current_tab' ? {content:JSON.stringify({protocol:'beedazzle-browser-1',tab_id:7,url:'https://example.com/quiz',title:'Quiz'})} : {content:'ok'}; } };
