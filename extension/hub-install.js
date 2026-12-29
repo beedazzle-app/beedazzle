@@ -2,6 +2,8 @@
 // background fetched and checked: who made the mod, where it runs, a warning when it runs code, and
 // the code itself. Everything from the mod is set as text, never as HTML. Install saves exactly what
 // is shown; Cancel, Escape or closing the window installs nothing.
+import { describeAsk, describeMatch } from './match-words.js';
+
 const $ = (id) => document.getElementById(id);
 const req = new URLSearchParams(location.search).get('req') || '';
 let request = null;
@@ -14,26 +16,6 @@ const el = (tag, cls, text) => {
   return node;
 };
 const ask = (msg) => chrome.runtime.sendMessage({ ...msg, req });
-
-// A match pattern in plain words; `wide` when it covers every website.
-function describeMatch(pattern) {
-  if (pattern === '<all_urls>') return { text: 'every website', wide: true };
-  const m = /^(\*|https?|file|ftp):\/\/([^/]*)(\/.*)$/.exec(pattern);
-  if (!m) return { text: pattern };
-  const [, scheme, host, path] = m;
-  if (scheme === 'file') return { text: 'files you open from this computer', wide: true };
-  if (host === '*') return { text: 'every website', wide: true };
-  const sub = host.startsWith('*.');
-  const where = sub ? `${host.slice(2)} and its subdomains` : host;
-  const stem = path.slice(0, -1);
-  let text;
-  if (path === '/*') text = `every page on ${where}`;
-  else if (path.endsWith('*') && !stem.includes('*')) text = `pages on ${where} starting with ${stem}`;
-  else if (!path.includes('*')) text = `only ${host}${path}`;
-  else text = `pages on ${where} like ${path}`;
-  if (scheme === 'http') text += ' (unencrypted http only)';
-  return { text };
-}
 
 function codeBlock(path, source) {
   const lines = source.replace(/\n$/, '').split('\n');
@@ -75,6 +57,13 @@ function render(r) {
   const runsCode = !!r.js.trim();
   $('warn').hidden = !runsCode;
   $('warn').textContent = `This mod runs code on these sites. It can read and change what you see there, including what you type. Only install it if you trust @${r.handle}.`;
+
+  $('ai').hidden = !r.ai?.length || !runsCode;
+  $('asks').replaceChildren(...(r.ai ?? []).map((job) => {
+    const li = el('li');
+    li.append(el('strong', '', describeAsk(job)), el('span', '', job.instructions));
+    return li;
+  }));
 
   const files = [];
   if (r.css.trim()) files.push(codeBlock('style.css', r.css));

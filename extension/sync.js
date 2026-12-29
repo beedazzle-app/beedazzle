@@ -9,6 +9,7 @@
 // So nothing that edits changes has to know about syncing.
 import { getMods, registerAll, runInTab, undoCode, userScriptsOn } from './shared.js';
 import { applyNow } from './actions.js';
+import { cleanAi } from './ai-jobs.mjs';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
 const TOKEN = /^bd_(desktop|browser)_[A-Za-z0-9]+$/;
@@ -114,7 +115,7 @@ async function run() {
       const n = (m.css?.length ?? 0) + (m.js?.length ?? 0);
       if (put.length && size + n > BATCH) break;
       size += n;
-      put.push({ ...m, updatedAt: version(m), ...(s.synced[m.id] ? { base: s.synced[m.id] } : {}) });
+      put.push({ ...m, ai: m.ai ?? null, updatedAt: version(m), ...(s.synced[m.id] ? { base: s.synced[m.id] } : {}) });
     }
     // Left out of `have`: what waits for the next round, and what the server wouldn't take.
     const waiting = new Set(made.slice(put.length).map((m) => m.id));
@@ -133,9 +134,10 @@ async function run() {
 
 // A change from the server in the shape shared.js keeps, or null when it isn't one.
 function change(m) {
+  const { ai } = cleanAi(m?.ai);
   if (!m || !ID.test(m.id ?? '') || !Array.isArray(m.matches) || !m.matches.length || !m.matches.every((p) => typeof p === 'string' && PATTERN.test(p))) return null;
   return {
-    id: m.id, name: String(m.name || 'Untitled'), description: String(m.description ?? ''), matches: m.matches, css: String(m.css ?? ''), js: String(m.js ?? ''),
+    id: m.id, name: String(m.name || 'Untitled'), description: String(m.description ?? ''), matches: m.matches, css: String(m.css ?? ''), js: String(m.js ?? ''), ...(ai ? { ai } : {}),
     enabled: m.enabled !== false, createdAt: Number(m.createdAt) || version(m), updatedAt: version(m),
     ...(m.featuredKey ? { featuredKey: String(m.featuredKey) } : {}), ...(m.source && typeof m.source === 'object' ? { source: m.source } : {}),
   };
@@ -144,7 +146,7 @@ function change(m) {
 // The same change added on two computers before they synced: the same one that comes with BeeDazzle, or
 // the same name, sites and code.
 const twins = (a, b) => a.id !== b.id && J(a.matches) === J(b.matches) && !a.source === !b.source &&
-  ((a.featuredKey && a.featuredKey === b.featuredKey) || (a.name === b.name && (a.css || '') === (b.css || '') && (a.js || '') === (b.js || '')));
+  ((a.featuredKey && a.featuredKey === b.featuredKey) || (a.name === b.name && (a.css || '') === (b.css || '') && (a.js || '') === (b.js || '') && J(a.ai ?? null) === J(b.ai ?? null)));
 
 // Saves what the server answered to `have`. A change edited or deleted here while the answer was on its
 // way keeps what was done here; the next round sends it. Returns whether twins were dropped (to send too).
@@ -199,7 +201,7 @@ async function take(r, have, sentDeleted) {
 async function show(before, after) {
   const on = after && after.enabled !== false;
   const was = before && before.enabled !== false;
-  if (on && was && before.css === after.css && before.js === after.js && J(before.matches) === J(after.matches)) return;
+  if (on && was && before.css === after.css && before.js === after.js && J(before.ai ?? null) === J(after.ai ?? null) && J(before.matches) === J(after.matches)) return;
   const tabsOf = (m) => chrome.tabs.query({ url: m.matches, discarded: false }).catch(() => []);
   const now = on ? await tabsOf(after) : [];
   if (was && before.js?.trim() && userScriptsOn()) {

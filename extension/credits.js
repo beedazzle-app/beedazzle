@@ -80,3 +80,14 @@ export function creditsSentence(balance, model) {
   if (left >= 0.01) return `${dollars(left)} of your ${c.grant_usd ? `${dollars(c.grant_usd)} ` : ''}free credits left.`;
   return c.left_usd > 0 ? 'Less than 1¢ of your free credits left.' : 'Your free credits are used up.';
 }
+
+/** AI inside changes (change-ai.js): what the account has left, in a sentence. Empty while it isn't known. */
+export function aiAnswersText(balance) {
+  const a = balance?.change_ai;
+  if (!a) return '';
+  const n = (x) => x.toLocaleString('en-US');
+  if (a.kind === 'plan') {
+    return a.left > 0 ? `Your ${a.plan_name} plan has ${n(a.left)} of ${n(a.answers)} AI answers for your changes left this month.` : 'This month’s AI answers for your changes are used up. They start again with your next billing period.';
+  }
+  return a.left > 0 ? `You have ${n(a.left)} of ${n(a.answers)} free AI answers for your changes left. Plans include more every month.` : 'Your free AI answers for your changes are used up. Plans include more every month.';
+}

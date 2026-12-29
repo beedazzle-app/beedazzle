@@ -11,6 +11,8 @@
 import { getMods, putMods, registerAll, userScriptsOn } from './shared.js';
 import { takeOff } from './actions.js';
 import { track } from './analytics.js';
+import { cleanAi } from './ai-jobs.mjs';
+import { setAiAllowed, usesAi } from './change-ai.js';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
 const SITE = 'https://beedazzle.app';
@@ -110,6 +112,8 @@ async function prepare(handle, slug, n, id, seen) {
   const matches = Array.isArray(meta?.matches) && meta.matches.length ? meta.matches : repo.matches;
   if (!Array.isArray(matches) || !matches.length || matches.length > 50 || !matches.every(validPattern)) throw new HubError('failed', 'This mod doesn’t say which sites it runs on in a way Chrome understands.');
   const css = files['style.css'] ?? '', js = files['script.js'] ?? '';
+  const { ai, error: aiError } = cleanAi(meta?.ai);
+  if (aiError) throw new HubError('failed', `This mod’s AI instructions can’t be used: ${aiError}`);
   if (!css.trim() && !js.trim()) throw new HubError('failed', 'This mod has no CSS or JavaScript to install.');
   if (css.length > FILE_MAX || js.length > FILE_MAX) throw new HubError('failed', 'This mod is bigger than the hub allows.');
   const existing = (await getMods())[`hub-${repo.id}`];
@@ -119,7 +123,7 @@ async function prepare(handle, slug, n, id, seen) {
     id, repo_id: repo.id, handle: who, slug: where, url: webUrl(repo.url) ?? `${SITE}/mods/${who}/${where}`,
     name: text(repo.name || meta.name || where, 80), summary: text(repo.summary, 300), license: text(repo.license || meta.license, 40),
     version: n, sha: version.sha, head: Number.isInteger(repo.head) ? repo.head : n, head_sha: typeof repo.sha === 'string' ? repo.sha : null,
-    matches: [...matches], css, js, previous: Number.isInteger(existing?.source?.version) ? existing.source.version : null, edited: !!existing?.source?.edited,
+    matches: [...matches], css, js, ai, previous: Number.isInteger(existing?.source?.version) ? existing.source.version : null, edited: !!existing?.source?.edited,
     expires_at: Date.now() + CONFIRM_MS,
   };
 }
@@ -208,6 +212,7 @@ async function save(request) {
     const now = Date.now();
     const mod = {
       id, name: request.name, description: request.summary, matches: request.matches, css: request.css, js: request.js,
+      ...(request.ai ? { ai: request.ai } : {}),
       // First install: on. An update keeps the person's switch (a mod that was taken down comes back on
       // only when it is installed again on purpose, which this is).
       enabled: existing && !existing.source?.removed ? existing.enabled !== false : true,
@@ -215,6 +220,8 @@ async function save(request) {
       source: { repo_id: request.repo_id, handle: request.handle, slug: request.slug, version: request.version, sha: request.sha, url: request.url },
     };
     mods[id] = mod;
+    // The window that was just answered showed what it asks AI, and on which sites.
+    if (usesAi(mod)) await setAiAllowed(mod, true);
     await putMods(mods);
     const errors = (await registerAll()).filter((e) => e.startsWith(`${id}--`));
     if (errors.length && userScriptsOn()) {
@@ -306,7 +313,7 @@ async function share(id) {
   try {
     const d = await call('drafts', {
       method: 'POST', token: await hubToken(),
-      body: { kind: 'site', name: mod.name, description: mod.description ?? '', matches: mod.matches, files, source_id: mod.id },
+      body: { kind: 'site', name: mod.name, description: mod.description ?? '', matches: mod.matches, files, source_id: mod.id, ...(mod.ai ? { ai: mod.ai } : {}) },
     });
     const url = webUrl(d.url);
     if (!url) return { ok: false, error: 'BeeDazzle didn’t say where to finish sharing.' };

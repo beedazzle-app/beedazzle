@@ -10,7 +10,8 @@ import { Dictation } from './dictate.js';
 import { renderMarkdown } from './markdown.js';
 import { track, analyticsOn, setAnalytics } from './analytics.js';
 import { PROVIDERS, API_SETTING_KEYS, apiSettings, beedazzleModels, addKeyUrl } from './providers.js';
-import { loadBalance, creditsText, outOfCredits } from './credits.js';
+import { aiAnswersText, loadBalance, creditsText, outOfCredits } from './credits.js';
+import { aiState, setAiAllowed, usesAi } from './change-ai.js';
 
 const $ = (id) => document.getElementById(id);
 const DEFAULT_API = 'https://api.beedazzle.app';
@@ -171,6 +172,23 @@ function hubLine(source, st) {
   return line;
 }
 
+// A change that asks AI by itself (change-ai.js): whether it may, with the switch for it, and a word when
+// the account's answers are used up.
+function aiLine(mod, state) {
+  const line = el('div', 'hub');
+  const set = el('button', 'plain', state === 'yes' ? 'Stop' : 'Allow');
+  set.type = 'button';
+  set.setAttribute('aria-label', state === 'yes' ? `Stop “${mod.name}” using AI` : `Allow AI for “${mod.name}”`);
+  set.addEventListener('click', async () => {
+    if (state === 'yes') await setAiAllowed(mod, false).then(refresh).catch(showError);
+    // The window says what is sent and where; it keeps the answer.
+    else chrome.windows.create({ type: 'popup', width: 480, height: 740, focused: true, url: `ai-allow.html?change=${encodeURIComponent(mod.id)}` }).catch(showError);
+  });
+  line.append(state === 'yes' ? 'Uses AI · ' : 'Wants to use AI · ', set);
+  if (state === 'yes') loadBalance().then((b) => { if (b?.change_ai?.left === 0) line.append(el('p', 'new', aiAnswersText(b))); }).catch(() => {});
+  return line;
+}
+
 let modsRender = 0;
 async function renderMods() {
   const ticket = ++modsRender, tab = current;
@@ -178,6 +196,7 @@ async function renderMods() {
   const mods = editable(tab) ? await modsFor(tab) : [];
   const { hubStatus = {} } = await chrome.storage.local.get('hubStatus');
   const { installed, available } = await availableChanges(tab, mods);
+  const ai = new Map(await Promise.all(mods.filter(usesAi).map(async (m) => [m.id, await aiState(m)])));
   if (ticket !== modsRender || tab !== current) return;
   if (mods.some((m) => m.source) && Date.now() - hubAsked > 5 * 60e3) {
     hubAsked = Date.now();
@@ -216,6 +235,7 @@ async function renderMods() {
     row.append(remove);
     rows.push(row);
     if (mod.source) rows.push(hubLine(mod.source, hubStatus[mod.source.repo_id]));
+    if (ai.has(mod.id) && mod.enabled !== false) rows.push(aiLine(mod, ai.get(mod.id)));
   }
   if (!rows.length && !available.length) rows.push(el('p', 'none', 'No changes yet.'));
   $('mods').replaceChildren(...rows);
@@ -919,7 +939,7 @@ $('mic').addEventListener('click', () => toggleMic().catch(showError));
 // ---------- wiring ----------
 
 // The analytics queue (analytics.js) changes often and shows nothing here.
-chrome.storage.onChanged.addListener((changes) => { if (Object.keys(changes).some((k) => !k.startsWith('analytics'))) refresh().catch(showError); });
+chrome.storage.onChanged.addListener((changes) => { if (Object.keys(changes).some((k) => !/^(analytics|aiAnswers|aiCounts|aiAsked)/.test(k))) refresh().catch(showError); });
 chrome.tabs.onActivated.addListener(() => refresh().catch(showError));
 chrome.tabs.onUpdated.addListener((id, info) => { if (id === current?.id && (info.url || info.status === 'complete' || info.favIconUrl)) refresh().catch(showError); });
 chrome.runtime.sendMessage({ type: 'beedazzle-kick' }).catch(() => {});

@@ -5,6 +5,8 @@ import { getMods, putMods, newModId, registerAll, runInTab, updateCSS, jsCode, u
 import { pageOutline, pageText, queryPage, findText } from './page-tools.js';
 import { act, captureTab, consoleLog, networkLog, send as cdpSend } from './cdp.js';
 import { track } from './analytics.js';
+import { cleanAi } from './ai-jobs.mjs';
+import { aiOffered, aiState, usesAi } from './change-ai.js';
 import { forTab, gardenUpdate, isPackaged, packagedChange, sameChange, sameSite } from './featured-mods.js';
 
 const J = JSON.stringify;
@@ -52,7 +54,7 @@ export async function modsFor(tab) {
   return mods.filter((_, i) => hits[i]).sort((a, b) => a.createdAt - b.createdAt);
 }
 
-export const modSummary = (m) => ({ id: m.id, name: m.name, description: m.description ?? '', matches: m.matches, enabled: m.enabled !== false, css: m.css, js: m.js });
+export const modSummary = (m) => ({ id: m.id, name: m.name, description: m.description ?? '', matches: m.matches, enabled: m.enabled !== false, css: m.css, js: m.js, ...(m.ai ? { ai: m.ai } : {}) });
 
 export async function applyNow(mod, tab) {
   const errors = [];
@@ -135,6 +137,11 @@ async function saveModLocked(input, tab, addedKey) {
       return { isError: true, content: 'A different change already has this name. Rename or remove that copy first.' };
   }
   if (input.js?.trim() && !userScriptsOn()) return { content: 'Turn on Allow User Scripts in Chrome → Extensions → BeeDazzle → Details to save JavaScript. CSS works without it.', isError: true };
+  // Left out on a revision: the change keeps its AI instructions. An empty list takes them away.
+  const { ai, error: aiError } = cleanAi(input.ai === undefined || input.ai === null ? existing?.ai : input.ai);
+  if (aiError) return { content: aiError, isError: true };
+  if (ai && !/\baskAI\s*\(/.test(input.js ?? '')) return { content: 'ai is set but js never calls askAI(name, text). Call it, or pass ai: [] to take the AI out.', isError: true };
+  if (!ai && /\bawait\s+askAI\s*\(/.test(input.js ?? '')) return { content: 'js calls askAI, so say in ai what it asks: [{ name, does: "sort" or "write", instructions, ... }].', isError: true };
   const now = Date.now();
   const mod = {
     id: existing?.id ?? newModId(),
@@ -143,6 +150,7 @@ async function saveModLocked(input, tab, addedKey) {
     matches: input.matches.map((m) => m.trim()),
     css: input.css ?? '',
     js: input.js ?? '',
+    ...(ai ? { ai } : {}),
     enabled: true,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
@@ -182,7 +190,15 @@ async function saveModLocked(input, tab, addedKey) {
   }
   await remember(existing, mod);
   changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
-  return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: true, errors: [] }) };
+  return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: true, errors: [], ...(await aiNote(mod)) }) };
+}
+
+// What the agent should know about a change that uses AI: until the person allows it, askAI answers null.
+async function aiNote(mod) {
+  if (!usesAi(mod)) return {};
+  if (!(await aiOffered())) return { ai: 'AI inside changes isn\'t turned on at BeeDazzle yet, so askAI answers null and the page stays as it is.' };
+  if ((await aiState(mod)) === 'yes') return {};
+  return { ai: 'Not allowed yet, so askAI answers null and the page stays as it is. BeeDazzle asks the user in a window of its own the first time the change asks; tell them to press Allow there (or on the change in the BeeDazzle panel). The change then runs again by itself.' };
 }
 
 function isCurrentSite(active, tab, key) {
