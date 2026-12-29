@@ -17,8 +17,8 @@
       linear-gradient(90deg, #071524ed, #071524da 28%, #08192eb2 52%, #0b1b2a33 79%, #14213100) left center /
         var(--bd-pad-fade) 100% no-repeat;
     --bd-pad-vignette: linear-gradient(180deg, #051a3744, transparent 25% 78%, #08121fad);
-    --bd-pad-width: max(100vw, 227.907vh);
-    --bd-pad-x: clamp(100vw - var(--bd-pad-width), var(--bd-pad-focus) - 0.491 * var(--bd-pad-width), 0px);
+    --bd-pad-width: max(100vw, 158vh);
+    --bd-pad-x: clamp(100vw - var(--bd-pad-width), var(--bd-pad-focus) - 0.478 * var(--bd-pad-width), 0px);
   }
 
   /* An optional leading class should not matter. Match the shell by structure
@@ -28,7 +28,7 @@
     color: var(--text-default) !important;
     background:
       var(--bd-pad-vignette),
-      var(--bd-pad-photo) var(--bd-pad-x) 61.17% / var(--bd-pad-width) auto no-repeat #09182a !important;
+      var(--bd-pad-photo) var(--bd-pad-x) 0% / var(--bd-pad-width) auto no-repeat #09182a !important;
 
     &,
     & > [class*='content_'] > :is([class*='sidebar_'], [class*='page_']) {
@@ -237,7 +237,7 @@
       > [class*='page_']
       [class*='title_'][class*='container_']
       > [class*='toolbar_']::before {
-      content: 'SpaceX   ·   Only on this device';
+      content: 'Photo: NASA/Bill Ingalls   ·   Only on this device';
       pointer-events: none;
       margin-inline: 10px 14px;
       padding: 0 14px 0 36px;
@@ -276,7 +276,7 @@
       inset: 0;
       opacity: 0;
       background: radial-gradient(
-        ellipse 24vw 32vh at var(--bd-pad-focus) 73%,
+        ellipse 24vw 32vh at var(--bd-pad-focus) 26%,
         #fff4cfb8,
         #ffa2473a 39%,
         transparent
@@ -289,11 +289,11 @@
      launch toward the far side of the conversation. */
   @media (max-width: 1150px) {
     #app-mount {
-      --bd-pad-focus: 66vw;
+      --bd-pad-focus: 79vw;
       --bd-pad-fade: 100%;
       --bd-pad-chat:
         linear-gradient(#05152963, transparent 29% 70%, #06182678),
-        linear-gradient(90deg, #071524e8 5%, #08192ec4 44%, #0b1b2a4a 82%);
+        linear-gradient(90deg, #071524e0 5%, #08192eb0 34%, #0b1b2a42 68%);
     }
   }
   @media (max-width: 840px) {
