@@ -16,7 +16,7 @@ import { SharedEngines } from './engines.mjs';
 import { MAPPING_TOOLS } from './mappings.mjs';
 import { validateArguments } from './core.mjs';
 import { Attachments, ATTACHMENT_TOOLS, ATTACHMENT_INSTRUCTIONS } from './attachments.mjs';
-import { BrowserBridge, BROWSER_TOOLS, CHROME_APP, BROWSER_INSTRUCTIONS, requireBrowserExtension } from './browser.mjs';
+import { BrowserBridge, PAGE_TOOLS, CHROME_APP, BROWSER_INSTRUCTIONS, requireBrowserExtension } from './browser.mjs';
 import { MacBrowser, DIRECT_TOOLS, DIRECT_INSTRUCTIONS, isBrowserApp, isDirect, isExtension } from './mac-browser.mjs';
 import { IMAGE_BACKGROUND_TOOL } from './image-background.mjs';
 import { RunProgress } from './progress.mjs';
@@ -281,7 +281,7 @@ const server = http.createServer(async (req, res) => {
         return scopedCall(active.target, name, args).then(r => noteChange(active.target, name, args, r));
       }, { ...args, ...about }), isDirect(active.target)
         ? { tools: [...DIRECT_TOOLS, ...ATTACHMENT_TOOLS], instructions: DIRECT_INSTRUCTIONS + ' ' + ATTACHMENT_INSTRUCTIONS }
-        : isMacApp(active.target.key) ? { tools: pinnedMacTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'jvm' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : isGenericApp(active.target.key) || active.target.key.endsWith(':installed') ? { tools: pinnedGenericTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'native' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : { tools: [...TOOLS, ...(active.target.kind === 'browser' ? BROWSER_TOOLS : []), ...ATTACHMENT_TOOLS, ...(active.target.kind === 'browser' ? [] : [IMAGE_BACKGROUND_TOOL])], instructions: ATTACHMENT_INSTRUCTIONS });
+        : isMacApp(active.target.key) ? { tools: pinnedMacTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'jvm' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : isGenericApp(active.target.key) || active.target.key.endsWith(':installed') ? { tools: pinnedGenericTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'native' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : { tools: [...(active.target.kind === 'browser' ? PAGE_TOOLS : TOOLS), ...ATTACHMENT_TOOLS, ...(active.target.kind === 'browser' ? [] : [IMAGE_BACKGROUND_TOOL])], instructions: ATTACHMENT_INSTRUCTIONS });
       return json(res, result ? 200 : 202, result);
     }
     if (!extensionOrigin || extensionOrigin !== state.browser?.origin || !equalSecret(req.headers.authorization, `Bearer ${state.browser?.token}`)) return json(res, 401, { error: 'Connect the BeeDazzle extension to the BeeDazzle app.' });

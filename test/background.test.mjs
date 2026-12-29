@@ -23,7 +23,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beedazzle-test-'));
 fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
 fs.cpSync(path.join(root, 'extension', 'lib'), path.join(dir, 'lib'), { recursive: true });
 fs.cpSync(path.join(root, 'extension', 'featured'), path.join(dir, 'featured'), { recursive: true });
-for (const f of fs.readdirSync(path.join(root, 'extension')).filter((f) => f.endsWith('.js'))) {
+for (const f of fs.readdirSync(path.join(root, 'extension')).filter((f) => /\.m?js$/.test(f))) {
   fs.writeFileSync(path.join(dir, f), fs.readFileSync(path.join(root, 'extension', f), 'utf8').replaceAll('127.0.0.1:8799', `127.0.0.1:${PORT}`));
 }
 

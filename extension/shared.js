@@ -1,6 +1,6 @@
 // Mods: how BeeDazzle stores site changes and turns them into Chrome user scripts.
-// A mod is { id, name, matches: [match patterns], css, js, enabled, createdAt, updatedAt },
-// kept in chrome.storage.local under "mods" (an object keyed by id).
+// A mod is { id, name, matches: [match patterns], css, js, enabled, createdAt, updatedAt }, and `ai` when
+// its JavaScript asks AI (ai-jobs.mjs), kept in chrome.storage.local under "mods" (an object keyed by id).
 
 const J = JSON.stringify;
 
@@ -40,6 +40,17 @@ export function cssCode(mod) {
 })()`;
 }
 
+// `askAI(name, text)` for a change with AI instructions: the background answers (change-ai.js). A label or
+// a short text, or null to leave the page as it is; it never throws.
+const askCode = (mod) => (mod.ai?.length ? `
+  const askAI = async (name, text) => {
+    try {
+      const r = await chrome.runtime.sendMessage({ beedazzle: 'ask-ai', change: ${J(mod.id)}, name: String(name), text: String(text ?? '') });
+      if (r?.why === 'no_such_instruction') console.error('[BeeDazzle] ' + ${J(mod.name)} + ': no AI instruction is named "' + name + '".');
+      return r?.answer ?? null;
+    } catch { return null; }
+  };` : '');
+
 // Runs the mod's JS. Before it runs, cleanups registered by an earlier run of the same mod
 // on this page are called, so revising a mod doesn't stack two copies of it.
 export function jsCode(mod) {
@@ -48,7 +59,7 @@ export function jsCode(mod) {
   const __bd = (globalThis.__beedazzle ??= {});
   for (const fn of (__bd[${J(mod.id)}] ?? []).splice(0)) { try { fn(); } catch {} }
   const __cleanups = (__bd[${J(mod.id)}] = []);
-  const onCleanup = (fn) => { __cleanups.push(fn); };
+  const onCleanup = (fn) => { __cleanups.push(fn); };${askCode(mod)}
 ${mod.js}
 })().then(() => ({ ok: true }), (e) => {
   const message = String((e && e.stack) || e);

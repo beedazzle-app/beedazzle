@@ -1,4 +1,4 @@
-/* The install window for hub mods, in the side panel's look: white (near-black in dark mode), black
+/* The install window for hub mods, and the window that asks before a change uses AI (ai-allow.html), in the side panel's look: white (near-black in dark mode), black
    type, a serif heading, hairlines, and honey yellow only as the fill of Install. */
 :root {
   color-scheme: light dark;
@@ -49,6 +49,11 @@ p { margin: 0 0 10px; }
 .sites li.wide { border-left-color: var(--bad); }
 .sites li.wide strong { color: var(--bad); }
 .pattern { font: 11.5px/1.5 var(--mono); color: var(--faint); overflow-wrap: anywhere; }
+
+.asks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.asks li { display: flex; flex-direction: column; gap: 2px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); overflow-wrap: anywhere; }
+.asks strong { font-weight: 600; font-size: 13px; }
+.asks span { color: var(--ink-2); font-size: 13px; white-space: pre-line; max-height: 84px; overflow-y: auto; }
 
 .warn {
   margin: 18px 0 0; padding: 11px 13px 11px 14px; border-radius: 10px; border: 1px solid var(--honey-edge);

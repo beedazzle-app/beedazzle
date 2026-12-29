@@ -1,3 +1,4 @@
+import { AI_GUIDE, AI_SCHEMA } from '../extension/ai-jobs.mjs';
 import { TOOLS, validateTool } from './core.mjs';
 
 // The pinned tab's tools besides reading it and saving changes: the same ones the cloud agent has,
@@ -23,7 +24,11 @@ export const BROWSER_TOOLS = [
   { name: 'console_log', description: 'Console messages and uncaught exceptions of the page, with source locations. Capture starts on the first call (Chrome shows a "debugging" bar); reload or interact, then call again.', inputSchema: obj({ level: { type: 'string', enum: ['all', 'error', 'warning', 'info', 'log', 'debug'] }, limit: { type: 'integer', minimum: 1, maximum: 500 }, clear: { type: 'boolean' } }) },
   { name: 'network_log', description: 'Network requests of the page (URL, method, status, type, size, timing). Capture starts on the first call, like console_log.', inputSchema: obj({ filter: { type: 'string' }, status_min: { type: 'integer', minimum: 0, maximum: 999 }, limit: { type: 'integer', minimum: 1, maximum: 500 }, include_headers: { type: 'boolean' }, clear: { type: 'boolean' }, stop: { type: 'boolean' } }) },
 ];
-const PAGE_TOOLS = [...TOOLS, ...BROWSER_TOOLS];
+// A website's changes can ask AI while they run; the extension runs them, so apps' changes can't yet.
+export const PAGE_TOOLS = [...TOOLS.map((t) => (t.name !== 'save_mod' ? t : {
+  ...t, description: `${t.description} The one exception: askAI(name, text) in js, for the instructions in ai.`,
+  inputSchema: { ...t.inputSchema, properties: { ...t.inputSchema.properties, ai: AI_SCHEMA } },
+})), ...BROWSER_TOOLS];
 // Tools that wait on the page (input steps, loads) get longer than the relay's usual answer time.
 const SLOW = new Set(['act', 'reload_tab', 'navigate', 'screenshot']);
 
@@ -42,7 +47,7 @@ export function requireBrowserExtension(app, { allowChrome = false } = {}) {
   if (SAFARI_APPS.has(app)) throw new BrowserSetupError(app, 'Safari needs the Mac app. Select Safari in BeeDazzle to style the active tab.');
   if (app === CHROME_APP && !allowChrome) throw new BrowserSetupError(app, 'Choose the Chrome window in BeeDazzle or use the optional Chrome extension.');
 }
-export const BROWSER_INSTRUCTIONS = 'This request targets the existing Chrome web page through the paired extension. Render changes inside that page using save_mod CSS/JavaScript and preserve its existing controls. Do not open a separate window, popup, companion panel or replacement app unless the user explicitly requests one. Use get_page/query_page/find to inspect, and take a screenshot after a change to see how it looks before you answer. The tab and origin are pinned; do not redirect the task to another tab. Chrome settings and Web Store pages cannot be modified. JavaScript may require Allow User Scripts in the extension settings.';
+export const BROWSER_INSTRUCTIONS = 'This request targets the existing Chrome web page through the paired extension. Render changes inside that page using save_mod CSS/JavaScript and preserve its existing controls. Do not open a separate window, popup, companion panel or replacement app unless the user explicitly requests one. Use get_page/query_page/find to inspect, and take a screenshot after a change to see how it looks before you answer. The tab and origin are pinned; do not redirect the task to another tab. Chrome settings and Web Store pages cannot be modified. JavaScript may require Allow User Scripts in the extension settings. ' + AI_GUIDE;
 export class BrowserBridge {
   constructor(relay, connected) { this.relay = relay; this.connected = connected; }
   async resolve(app = CHROME_APP) {

@@ -32,6 +32,7 @@ This is about what people read. Code, the API, storage keys, tool names and anal
 | Where the model that answers runs | **Local** (Claude Code or Codex, through the BeeDazzle app) or **Cloud** (BeeDazzle AI, your own key) | on-device, remote, hosted, provider, mode | the panel's model picker |
 | AI BeeDazzle pays for | **BeeDazzle AI** | BeeDazzle Cloud AI, hosted AI, our model | panel, Advanced settings, dashboard Usage |
 | What BeeDazzle AI spends | **credits** ("$10 of free credits", "credits left") | balance, tokens (for money), quota | Usage, panel, Advanced settings |
+| AI a change uses by itself while a page is open | the change **uses AI**; **Allow** / **Not now**, later **Stop**; what a plan includes is **AI answers** ("10,000 AI answers for your changes every month") | AI calls, tokens, requests, inference, allowance, quota | the window that asks, panel, hub install window, /pricing, Plan, Usage |
 | A person's own Anthropic/OpenAI key | **your own key** (an **API key** where the provider calls it that); **Add** / **Remove** | secret, token | Usage `#keys`, Advanced settings |
 | Where credits and requests are shown | **Usage** | Billing, Credits page, Spend | dashboard nav, panel, Advanced settings |
 | What someone pays for | a **plan**: **Free**, **Pay as you go**, **Plus**, **Pro**; **Choose Plus**, **Change plan**, **Cancel plan** | subscription, tier, membership, upgrade package | /pricing, Plan, emails, Terms |

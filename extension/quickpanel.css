@@ -294,3 +294,4 @@ button.step:hover span { color: var(--ink); }
 .hub p { margin: 2px 0 0; }
 .hub .new a { color: var(--ink); font-weight: 600; }
 .hub .bad { color: var(--bad); }
+.hub .plain { color: var(--ink); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }

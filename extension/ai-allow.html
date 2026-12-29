@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Let a change use AI · BeeDazzle</title><link rel="stylesheet" href="hub-install.css"><script type="module" src="ai-allow.js"></script></head>
+<body>
+<!-- Asks before a change sends words from its pages to BeeDazzle AI (change-ai.js opens it, once per change). -->
+<main id="main">
+  <header class="head">
+    <img class="mark" src="icons/cat-bee.png" alt="" width="48" height="48">
+    <div class="titles">
+      <h1 id="title">Let this change use AI?</h1>
+      <p class="by" id="by"></p>
+    </div>
+  </header>
+  <div id="details" hidden>
+    <p class="summary">It sends words from these pages to BeeDazzle AI by itself, and puts the answers on the page. Until you allow it, nothing is sent and the page stays as it is.</p>
+    <section>
+      <h2>Reads words on</h2>
+      <ul class="sites" id="sites"></ul>
+    </section>
+    <section>
+      <h2>Asks AI to</h2>
+      <ul class="asks" id="asks"></ul>
+    </section>
+    <section>
+      <h2>What happens to the words</h2>
+      <p class="summary">BeeDazzle passes them to an OpenAI model running at Amazon and sends back the answer. BeeDazzle doesn’t keep the words or the answers. Answers are remembered in this browser, so the same words are sent only once.</p>
+    </section>
+    <p class="note" id="left" hidden></p>
+  </div>
+</main>
+<footer class="bar">
+  <p class="status" id="status" role="status"></p>
+  <button type="button" class="quiet" id="no">Not now</button>
+  <button type="button" class="go" id="yes" disabled>Allow</button>
+</footer>
+</body></html>

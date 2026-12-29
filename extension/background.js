@@ -10,6 +10,7 @@ import Anthropic from './lib/anthropic.mjs';
 import { companionLoop, earlier, companionChat, companionFetch, startApp, appRunning, shareAccount } from './companion.js';
 import { track, flushAnalytics, refreshAccount, identify } from './analytics.js';
 import { startHub } from './hub.js';
+import { askAi, forgetGone, isAsk, resumeAi } from './change-ai.js';
 import { syncChanges, syncIfStale, syncSoon } from './sync.js';
 import { isPackaged } from './featured-mods.js';
 import { isRecordRoomRequest, readRecordRoom } from './featured/needle/asset.js';
@@ -580,6 +581,14 @@ chrome.runtime.onUserScriptMessage?.addListener((msg, sender, reply) => {
     recordError(msg, sender).catch(() => {});
     return;
   }
+  if (isAsk(msg)) {
+    askAi(msg, sender).then((r) => {
+      // A name that isn't one of the change's instructions is a mistake in its code: the agent hears of it.
+      if (r.why === 'no_such_instruction') recordError({ mod: msg.change, url: sender.url, message: `askAI: no AI instruction is named "${msg.name.slice(0, 40)}".` }, sender).catch(() => {});
+      reply(r);
+    }, () => reply({ answer: null, why: 'failed' }));
+    return true;
+  }
   if (!isRecordRoomRequest(msg, sender)) return;
   (async () => {
     const mods = Object.values(await getMods());
@@ -603,6 +612,8 @@ async function recordError(msg, sender) {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.mods) syncSoon();
+  if (area === 'local' && changes.mods) forgetGone(changes.mods.oldValue, changes.mods.newValue).catch(() => {});
+  if (area === 'local' && (changes.accountToken || changes.cloudToken || changes.cloudApi)) resumeAi();
   if (area === 'local' && (changes.accountToken || changes.cloudToken || changes.cloudApi)) syncSoon(0);
   if (area === 'local' && (changes.accountToken || changes.cloudToken)) refreshAccount().catch(() => {});
   if (area === 'local' && (changes.brain || changes.cloudToken || changes.cloudApi)) start();

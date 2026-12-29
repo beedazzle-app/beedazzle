@@ -1,5 +1,6 @@
 // The browser tools an agent gets, with their JSON Schemas. extension/actions.js runs them. BeeDazzle's
 // API offers agents the same list, so a tool added or changed here has to change there too.
+import { AI_SCHEMA } from '../extension/ai-jobs.mjs';
 
 const TAB = { type: 'integer', description: 'Tab id from list_tabs. Default: the tab the user is looking at.' };
 const BROWSER = { type: 'string', description: 'Browser id from browsers. Default: the most recently active linked browser.' };
@@ -45,7 +46,7 @@ export const BROWSER_TOOLS = [
 
   // ---- mods ----
   { name: 'list_mods', scope: 'read', description: 'Saved mods with their code: those that apply to a tab, or every mod with all: true.', inputSchema: obj({ all: { type: 'boolean' }, tab_id: TAB }) },
-  { name: 'save_mod', scope: 'mods', description: 'Create or revise a mod (CSS and/or JS that runs on every matching page until removed) and apply it to the tab now. Reports any error it threw. Pass id to revise. description is a one-line summary the user sees on their dashboard.', inputSchema: obj({ id: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' }, matches: { type: 'array', items: { type: 'string' }, description: 'Chrome match patterns, e.g. ["https://www.youtube.com/*"].' }, css: { type: 'string' }, js: { type: 'string', description: 'Body of an async function; onCleanup(fn) registers undo steps.' }, tab_id: TAB }, ['name', 'matches']) },
+  { name: 'save_mod', scope: 'mods', description: 'Create or revise a mod (CSS and/or JS that runs on every matching page until removed) and apply it to the tab now. Reports any error it threw. Pass id to revise. description is a one-line summary the user sees on their dashboard.', inputSchema: obj({ id: { type: 'string' }, name: { type: 'string' }, description: { type: 'string' }, matches: { type: 'array', items: { type: 'string' }, description: 'Chrome match patterns, e.g. ["https://www.youtube.com/*"].' }, css: { type: 'string' }, js: { type: 'string', description: 'Body of an async function; onCleanup(fn) registers undo steps.' }, ai: AI_SCHEMA, tab_id: TAB }, ['name', 'matches']) },
   { name: 'toggle_mod', scope: 'mods', description: 'Turn a mod on or off without deleting it.', inputSchema: obj({ id: { type: 'string' }, enabled: { type: 'boolean' } }, ['id', 'enabled']) },
   { name: 'delete_mod', scope: 'mods', description: 'Delete a mod and undo it on open tabs.', inputSchema: obj({ id: { type: 'string' } }, ['id']) },
 

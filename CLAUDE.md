@@ -19,7 +19,9 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
   and OpenAI, Google Gemini and OpenRouter through one Chat Completions loop; and "BeeDazzle", BeeDazzle AI on the
   account's free credits, signed in with the panel's token, the default for a signed-in person without a key of their own),
   credits.js (the credits left, from GET /v1/ai/balance, for the panel and Advanced settings), shared.js (mod storage and
-  user-script registration), analytics.js (usage analytics, docs/ANALYTICS.md: a fetch batcher to beedazzle.app/ph that pages hand
+  user-script registration), change-ai.js (AI inside changes: a change's JavaScript calls `await askAI(name, text)`, answered from the instructions saved
+  in its `ai` through the API, after the person allowed it in ai-allow.html; answers are remembered by hash), ai-jobs.mjs (the shape of those
+  instructions and the advice to agents; the API has the same file byte for byte, so change both), analytics.js (usage analytics, docs/ANALYTICS.md: a fetch batcher to beedazzle.app/ph that pages hand
   their events to the background through; "Share usage analytics" in the panel's bee menu and Advanced settings; a
   development copy never sends). The panel offers "Use BeeDazzle AI" while the app isn't ready. The mod hub is hub.js + hub-install.*: beedazzle.app asks to install a mod through
   `externally_connectable`, the extension fetches that exact version, checks its sha and asks in its own window; hourly

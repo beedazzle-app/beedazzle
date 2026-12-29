@@ -2,6 +2,8 @@
 // Kept free of chrome.* calls so it can be tested in Node; the side panel supplies the client
 // and the tool implementations.
 
+import { AI_GUIDE, AI_SCHEMA, cleanAi } from './ai-jobs.mjs';
+
 export const MODELS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
@@ -17,7 +19,9 @@ export const MOD_GUIDE = `Writing mods:
 - Keep matches as narrow as the request allows, as Chrome match patterns such as https://www.youtube.com/*. Use broader patterns only when the user asks for the change everywhere.
 - Prefer stable selectors (ids, aria-label, data-testid, roles, semantic tags) over chains of generated class names.
 - Give every mod a short name and a one-sentence description of what it changes; the user sees both in the extension and on their dashboard.
-- Don't send page content or user data anywhere, don't load remote scripts, and don't read or change password or payment fields.`;
+- Don't send page content or user data anywhere (askAI, below, is the one exception), don't load remote scripts, and don't read or change password or payment fields.
+
+${AI_GUIDE}`;
 
 export const SYSTEM_PROMPT = `You are BeeDazzle, built into the user's Chrome browser. The user is looking at a web page and asks you to change it: hide things, restyle it, add small features, clean up clutter. You make changes by saving mods: small CSS and/or JavaScript that runs on matching pages every time the user visits them, until they remove it.
 
@@ -59,6 +63,7 @@ export const TOOLS = [
         matches: { type: 'array', items: { type: 'string' }, description: 'Chrome match patterns, e.g. ["https://www.youtube.com/*"].' },
         css: { type: 'string', description: 'CSS to inject. Leave out if not needed.' },
         js: { type: 'string', description: 'JavaScript to run (body of an async function, with onCleanup(fn) available). Leave out if not needed.' },
+        ai: AI_SCHEMA,
       },
       required: ['name', 'matches'],
       additionalProperties: false,
@@ -93,7 +98,7 @@ export function validateToolInput(name, input) {
       }
       if (!optionalString('id') || !optionalString('css') || !optionalString('js') || !optionalString('description')) return '"id", "description", "css" and "js" must be strings when given';
       if (!input.css?.trim() && !input.js?.trim()) return 'give "css", "js", or both';
-      return null;
+      return cleanAi(input.ai).error ?? null;
     case 'delete_mod':
       if (typeof input.id !== 'string' || !input.id) return '"id" must be a non-empty string';
       return null;

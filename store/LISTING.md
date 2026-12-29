@@ -72,7 +72,7 @@ HOW IT WORKS
 
 No app or AI subscription? Pick a Cloud model in the panel: BeeDazzle AI runs it with your credits. Prefer another agent through your BeeDazzle account, or a model with your own API key? Add it in Advanced settings.
 
-Privacy: with the app, pages go from Chrome to your own computer and then only to your agent's provider. Signed in to BeeDazzle, the changes you save are kept in your account so your other computers have them. Through your BeeDazzle account, page content passes through our server on its way to the agent you connected and is not stored. With BeeDazzle AI, your conversation and the page content it needs go through our server to Amazon Bedrock, which runs the model and doesn't store it; we keep the chat's text so you can read it on your dashboard, until you delete it. BeeDazzle counts which of its features are used (never what you type or the pages you visit) to make it better; turn off "Share usage analytics" in the panel's menu to stop it. Full policy: https://beedazzle.app/privacy
+Privacy: with the app, pages go from Chrome to your own computer and then only to your agent's provider. Signed in to BeeDazzle, the changes you save are kept in your account so your other computers have them. Through your BeeDazzle account, page content passes through our server on its way to the agent you connected and is not stored. With BeeDazzle AI, your conversation and the page content it needs go through our server to Amazon Bedrock, which runs the model and doesn't store it; we keep the chat's text so you can read it on your dashboard, until you delete it. A change that uses AI by itself, such as one that turns posts into plain English, sends words from its pages to our server and Amazon Bedrock only after you allow it for that change; those words and the answers aren't kept. BeeDazzle counts which of its features are used (never what you type or the pages you visit) to make it better; turn off "Share usage analytics" in the panel's menu to stop it. Full policy: https://beedazzle.app/privacy
 ```
 
 - **Category:** Developer Tools
@@ -121,7 +121,7 @@ All of the extension's own logic is packaged; nothing remote runs in its service
 - Location (IP addresses in the activity log and security alerts)
 - Web history (URLs and titles of open tabs the agent lists; site domains in the activity log and, for changes saved, in usage analytics)
 - User activity (network requests the agent reads when debugging; usage analytics: which BeeDazzle features are used and when, such as the panel opening, requests sent and how long they took, changes saved and switched, settings changed, by name only)
-- Website content (page text, outlines and screenshots the agent reads; the CSS and JavaScript of the user's own changes, synced to their account while signed in)
+- Website content (page text, outlines and screenshots the agent reads; text from pages, such as posts, that a change the user allowed to use AI sends to BeeDazzle's server for an answer, not stored; the CSS and JavaScript of the user's own changes, synced to their account while signed in)
 
 Leave unticked: Health information, Financial and payment information.
 
