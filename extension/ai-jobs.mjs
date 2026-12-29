@@ -72,6 +72,7 @@ export const AI_SCHEMA = {
 /** How to use it well, for the agents that build changes. */
 export const AI_GUIDE = `AI inside a change: when it must understand words on the page (spot bragging posts, turn a post into one plain line), give save_mod \`ai\` and call it from js. For anything CSS, selectors or a short word list can do, don't: that is instant and free.
 - const answer = await askAI('name', text) gives a label (sort) or a short plain text (write), or null. On null leave the page as it is: the user hasn't allowed it, isn't signed in, their month's answers are used up, or there was nothing to say. It never throws.
+- A line with a voice (funny, blunt, kind) comes from its instructions: say where the line comes from ("the dull detail they left out"), give five or more examples of a text and its answer, and one bad answer with why it is bad.
 - One call per piece of text, only the words needed (up to 3000 characters), never whole pages, private messages, passwords or payment details. Same text, same answer: repeats are free, so calling again after the site re-renders is fine.
 - An answer takes a second or two. Ask before the text is read, with an IntersectionObserver whose rootMargin is about 1500px, keep the original on screen until the answer lands, and swap it without moving the page.
 - Mark what you handled, keep the original for onCleanup, and put answers in with textContent, never innerHTML.
