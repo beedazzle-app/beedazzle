@@ -61,11 +61,18 @@ export class BrowserBridge {
     if (page.protocol !== 'beedazzle-browser-1' || !Number.isInteger(page.tab_id) || page.tab_id < 0 || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('Open a regular website in Chrome and reload the updated BeeDazzle extension.');
     return { kind: 'browser', key: `browser:${page.tab_id}:${url.origin}`, displayKey: CHROME_APP, tabId: page.tab_id, origin: url.origin, title: String(page.title || url.hostname).slice(0, 200) };
   }
+  // An extension older than 0.14.0 would save a change without its AI, and the change's code would fail.
+  async knowsAi() {
+    const now = await this.relay.call('__current_tab', {}, null, 10000);
+    if (now.isError) return true; // no website in front to ask about: it answers for itself
+    try { return JSON.parse(now.content).ai === true; } catch { return false; }
+  }
   async invoke(target, name, input) {
     if (!this.connected()) throw new Error('The BeeDazzle extension disconnected. Connect it again to continue on the same page.');
     if (name === 'discover_app') return { content: JSON.stringify({ app: CHROME_APP, name: 'Chrome', runtime: 'browser', title: target.title, origin: target.origin, engines: { dom: { connected: true, via: 'paired extension' }, panel: { available: false } }, tools: [...PAGE_TOOLS.map(t => t.name), 'undo'], instructions: BROWSER_INSTRUCTIONS }) };
     if (name === 'undo') return this.relay.call('undo', {}, target);
     validateTool(name, input, PAGE_TOOLS);
+    if (name === 'save_mod' && input.ai?.length && !(await this.knowsAi())) return { content: 'Not saved: the BeeDazzle extension in this Chrome is older than AI inside changes. Chrome updates it by itself within a few hours of a release; the user can update it now with Update in chrome://extensions (Developer mode on). Until then, save the change without ai and without askAI.', isError: true };
     return this.relay.call(name, input, target, SLOW.has(name) ? 120000 : undefined);
   }
 }

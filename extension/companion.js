@@ -78,7 +78,7 @@ export async function scopedBrowserCall(command) {
 export async function currentBrowserTarget() {
   const tab = await activeTab('focused');
   if (!editable(tab) || !/^https?:/.test(tab.url)) throw new Error('Open a regular website, not Chrome settings or the Web Store.');
-  return { content: JSON.stringify({ protocol: 'beedazzle-browser-1', tab_id: tab.id, url: tab.url, title: tab.title }) };
+  return { content: JSON.stringify({ protocol: 'beedazzle-browser-1', tab_id: tab.id, url: tab.url, title: tab.title, ai: true }) };
 }
 
 // Whether the BeeDazzle app answers on this computer (asking needs no pairing).

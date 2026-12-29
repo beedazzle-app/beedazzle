@@ -170,7 +170,7 @@ test('a used-up month stops the asking, and signing in or a new plan starts it a
 
 test('one failed text leaves the others, and is asked again next time', async () => {
   await setAiAllowed(mod, true);
-  answer = () => new Response('{"i":1,"answer":"good"}\n{"i":0,"error":"busy"}\n{"done":true}\n');
+  answer = ({ texts }) => new Response(`{"i":${texts.indexOf('two')},"answer":"good"}\n{"i":${texts.indexOf('one')},"error":"busy"}\n{"done":true}\n`);
   const [a, b] = await Promise.all([ask('one'), ask('two')]);
   assert.deepEqual([a, b], [{ answer: null, why: 'busy' }, { answer: 'good' }]);
   answer = (body) => lines(body, () => 'now');
