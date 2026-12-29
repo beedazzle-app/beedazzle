@@ -1571,7 +1571,7 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     return p;
   }
   function recordInView() {
-    return mode === 'deck' || (mode === 'walk' && camera?.axis[1] > 0.07 && camera.eye[1] > 7.48);
+    return mode === 'deck' || (mode === 'transfer' && transfer >= 0.887) || (mode === 'walk' && camera?.axis[1] > 0.07 && camera.eye[1] > 7.48);
   }
   function platter() {
     return (mode === 'walk' || external) && onPlayer ? onPlayer : disc || tex.label;
