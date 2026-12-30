@@ -149,7 +149,7 @@ export class Shell {
     // The mod hub (hub.mjs): sharing a change, mods waiting for a yes, authors' updates.
     this.minecraft = new Minecraft({ home: gameFolder({ env }), changed: () => this.publish() });
     this.hub = new Hub({ minecraft: this.minecraft, account: this.account, api, web: env.BEEDAZZLE_WEB || HUB_WEB, fetch, submit: m => this.submit(m), openUrl: url => adapter.openExternal(url),
-      openWindow: () => this.openWindow?.(), apps: () => this.apps(), turnOff: (app, id) => this.hubRemoved(app, id), note: text => this.change({ error: text }), onChange: () => this.publish(),
+      openWindow: () => this.openWindow?.(), apps: () => this.apps(), turnOff: (app, id) => this.hubRemoved(app, id), installed: (app, name) => this.push(app, null, { role: 'note', text: `Installed “${name}”.` }), note: text => this.change({ error: text }), onChange: () => this.publish(),
       track: (event, props) => this.analytics.track(event, props) });
     this.dictation = new Dictation({ account: this.account, api, ...(connect ? { connect } : {}), userAgent: `BeeDazzle (${adapter.label})`, onUsed: used => this.analytics.track('dictation_used', used) });
   }

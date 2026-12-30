@@ -24,7 +24,8 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
   instructions and the advice to agents; the API has the same file byte for byte, so change both), analytics.js (usage analytics, docs/ANALYTICS.md: a fetch batcher to beedazzle.app/ph that pages hand
   their events to the background through; "Share usage analytics" in the panel's bee menu and Advanced settings; a
   development copy never sends). The panel offers "Use BeeDazzle AI" while the app isn't ready. The mod hub is hub.js + hub-install.*: beedazzle.app asks to install a mod through
-  `externally_connectable`, the extension fetches that exact version, checks its sha and asks in its own window; hourly
+  `externally_connectable`, the extension fetches that exact version and checks its sha. One real click there installs the newest version of a mod BeeDazzle
+  made or approved (`justClicked`: looked for in the page from the extension's own world); anything else is asked about in its own window; hourly
   update checks offer new versions and turn off mods BeeDazzle took down; "Share publicly" hands a draft to the website.
   The panel and the menu wear the site's look (white, black type, honey yellow #FFD739, a serif for headings)
   and follow the system light/dark setting; the menu's glow is honey. store/art.html (the Chrome Web Store images,
@@ -63,7 +64,7 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
   xvfb-run when there is no display). Linux/Windows run on the same companion version (`scripts/companion-version.mjs` reads it from companion.mjs).
   The mod hub's desktop half: desktop/hub.mjs (companion, every OS: a saved change as hub files, a confirmed hub version
   saved as a change, which change came from or went to the hub, in state.hub) and desktop/host/hub.mjs (the Linux/Windows
-  window: the install queue, `beedazzle://install?…` links, the confirm pinned to a version and its sha, authors' updates,
+  window: the install queue, `beedazzle://install?…` links, the confirm pinned to a version and its sha, skipped for a click on beedazzle.app or Update when BeeDazzle made or approved the version, authors' updates,
   "Share publicly" drafts, "Browse mods for <app>"). The installers register `beedazzle://` for the user; the link reaches
   the running copy through Electron's second instance or ui-server's /api/link. test/hub-apps.test.mjs uses a fake hub.
 - `installers/`: install-macos.sh, install-linux.sh and install-windows.ps1. beedazzle.app serves them, and the Linux and Windows

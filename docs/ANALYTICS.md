@@ -86,7 +86,7 @@ stopped }` to the reply it hands the extension); a request from the app's window
 | `mod_toggled` | both | `domain` or `app`, `on` |
 | `mod_deleted` | both | `domain` or `app` |
 | `mod_undone` | both | `domain` or `app` |
-| `mod_install_offered` | both | `domain` (extension) or `app` (the app: the hub's name for it, `discord`, `spotify`…), `kind` (`css`, `js`, `css+js`), `update` (a newer version of one already installed); the app adds `via` (`link`: a beedazzle:// link, `queue`: the website's "Send to my BeeDazzle app", `update`: an author's update) and `ok` (false when it can't be installed on this computer): the confirm for a mod from the hub opened |
+| `mod_install_offered` | both | `domain` (extension) or `app` (the app: the hub's name for it, `discord`, `spotify`…), `kind` (`css`, `js`, `css+js`), `update` (a newer version of one already installed); the app adds `via` (`link`: a beedazzle:// link, `queue`: the website's "Send to my BeeDazzle app", `update`: an author's update) and `ok` (false when it can't be installed on this computer): the confirm for a mod from the hub opened (a mod installed with one click has none) |
 | `mod_installed` | both | the same, once the person clicked Install (the server also sends `mod_installed`, without `surface`, when the website counts it) |
 | `mod_install_cancelled` | both | the same, when the confirm was cancelled or closed (the app's Not now or Close) |
 | `mod_share_started` | both | `domain` or `app`, `kind`: "Share publicly" handed a change to beedazzle.app as a draft |

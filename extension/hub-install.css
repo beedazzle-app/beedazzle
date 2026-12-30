@@ -62,6 +62,9 @@ p { margin: 0 0 10px; }
 .note { margin: 12px 0 0; padding: 10px 13px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); color: var(--ink-2); font-size: 13px; }
 .link { font-weight: 600; color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 
+.source { margin: 20px 0 0; }
+.source summary { width: fit-content; margin-bottom: 10px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.source summary:hover { color: var(--ink); }
 .file { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
 .file figcaption { display: flex; justify-content: space-between; gap: 10px; padding: 6px 12px; border-bottom: 1px solid var(--line); font-size: 12px; }
 .file .path { font: 600 12px/1.6 var(--mono); }

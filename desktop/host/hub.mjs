@@ -2,8 +2,11 @@
 // (../hub.mjs) reads and saves the changes; this side talks to beedazzle.app's hub API, with the account's
 // desktop token where it needs one, and keeps what the window shows:
 // - offers: a hub version waiting for a yes, from a beedazzle:// link, the account's install queue (the
-//   website's "Send to my BeeDazzle app") or an author's update. Each is pinned to one version and its sha,
-//   shows the code and the app it changes, and nothing is installed until Install is clicked.
+//   website's Install) or an author's update. Each is pinned to one version and its sha, shows the app it
+//   changes and the code, and nothing is installed until Install is clicked;
+// - a version BeeDazzle stands behind (its own, or one it approved) isn't asked about again when the person just
+//   clicked Install on beedazzle.app (its queue entry says so: a link alone doesn't, any page can open one) or
+//   Update here;
 // - links: which saved changes came from the hub or were shared there (the companion reports them);
 // - updates: newer versions of installed mods, checked every few hours and offered, never installed by themselves;
 // - shares: "Share publicly" drafts waiting to be published on beedazzle.app.
@@ -47,12 +50,13 @@ export function parseLink(url) {
 
 export class Hub {
   // apps(): the window's app rows (shell.apps()); submit(message): a request to the companion, answering its
-  // value; openUrl(url): the browser; openWindow(): BeeDazzle's window; turnOff(app, id): a change's switch off.
+  // value; openUrl(url): the browser; openWindow(): BeeDazzle's window; turnOff(app, id): a change's switch off;
+  // installed(app, name): a mod was installed without a confirm.
   // track(event, props): usage analytics (../analytics.mjs, docs/ANALYTICS.md): the app the mod is for by its hub
   // name, its kind and how it came; never its name, author or code.
-  constructor({ account, minecraft, api, web = HUB_WEB, fetch = globalThis.fetch, submit, openUrl = async () => {}, openWindow = async () => {}, apps = () => [], turnOff = async () => {}, track = () => {},
+  constructor({ account, minecraft, api, web = HUB_WEB, fetch = globalThis.fetch, submit, openUrl = async () => {}, openWindow = async () => {}, apps = () => [], turnOff = async () => {}, installed = () => {}, track = () => {},
     note = () => {}, onChange = () => {}, now = Date.now, tickMs = 5000, queueMs = 20000, updateMs = 6 * 3600e3 }) {
-    Object.assign(this, { account, minecraft, api: api.replace(/\/+$/, ''), web: web.replace(/\/+$/, ''), fetch, submit, openUrl, openWindow, apps, turnOff, track, note, onChange, now, tickMs, queueMs, updateMs });
+    Object.assign(this, { account, minecraft, api: api.replace(/\/+$/, ''), web: web.replace(/\/+$/, ''), fetch, submit, openUrl, openWindow, apps, turnOff, installed, track, note, onChange, now, tickMs, queueMs, updateMs });
     this.offers = []; this.links = {}; this.updates = {}; this.shares = {};
     this.queueAt = 0; this.checkedAt = 0; this.refused = false; this.handled = new Set(); this.removedSeen = new Set();
   }
@@ -114,15 +118,18 @@ export class Hub {
       if (this.now() - this.checkedAt >= this.updateMs) { this.checkedAt = this.now(); await this.checkUpdates().catch(() => { this.checkedAt = this.now() - this.updateMs + 10 * 60e3; }); }
     } finally { this.ticking = false; }
   }
-  // The website's "Send to my BeeDazzle app": installs waiting for this account, each asked about here.
-  async pollQueue() {
+  // The website's Install: what this account clicked there. One reading at a time, so nothing is taken twice.
+  pollQueue() {
+    return this.polling = (this.polling || Promise.resolve()).catch(() => {}).then(() => this.readQueue());
+  }
+  async readQueue() {
     let data;
     try { data = await this.call('GET', 'queue'); }
     catch (e) { if (e.status === 401 || e.status === 403) { this.refused = true; this.changed(); } throw e; }
     for (const entry of Array.isArray(data.queue) ? data.queue.slice(0, 20) : []) {
       if (!QUEUE.test(entry?.id || '') || this.handled.has(entry.id) || this.offers.some(o => o.queue.includes(entry.id))) continue;
       const repo = entry.repo || {}, fresh = this.now() - (Number(entry.requested_at) || 0) < 10 * 60e3;
-      await this.offer({ handle: repo.handle, slug: repo.slug, version: entry.version, sha: entry.sha, queue: entry.id, source: 'account', open: fresh })
+      await this.offer({ handle: repo.handle, slug: repo.slug, version: entry.version, sha: entry.sha, queue: entry.id, source: 'account', open: fresh, direct: fresh })
         .catch(e => { this.handled.add(entry.id); this.note(`BeeDazzle couldn’t get a mod sent from beedazzle.app: ${e.message}`); });
     }
   }
@@ -130,10 +137,13 @@ export class Hub {
     const link = parseLink(url);
     // The window first, so the click on beedazzle.app shows something at once; the mod follows when it has loaded.
     await this.openWindow();
-    if (!link.open) await this.offer({ ...link, source: 'link' });
+    if (link.open) return;
+    // Clicked on beedazzle.app by this account: the queue has it, and may install it without asking.
+    if (link.queue && this.account.token()) { await this.pollQueue().catch(() => {}); if (this.handled.has(link.queue)) return; }
+    await this.offer({ ...link, source: 'link' });
   }
   // Fetches the pinned version, checks it is the one asked for, and works out which app here it changes.
-  async offer({ handle, slug: name, version: n, sha, queue, source, open = false }) {
+  async offer({ handle, slug: name, version: n, sha, queue, source, open = false, direct = false }) {
     if (!PART.test(handle || '') || !PART.test(name || '') || !Number.isInteger(n) || n < 1) throw fail('Unknown mod.');
     const same = this.offers.find(o => o.mod.handle.toLowerCase() === handle.toLowerCase() && o.mod.slug.toLowerCase() === name.toLowerCase() && o.version.n === n);
     if (same) {
@@ -173,6 +183,9 @@ export class Hub {
     else if (o.files['native.js'] && (o.files['style.css'] || o.files['script.js'])) o.problem = 'This mod mixes a Windows app change with a web change. BeeDazzle can’t install it.';
     else if (Object.values(o.files).some(t => t.length > 100_000)) o.problem = 'One of this mod’s files is over 100 KB, more than BeeDazzle installs.';
     else await this.place(o);
+    // Only the newest version: an older one may have been replaced for a reason.
+    if (direct && (repo.official === true || version.approved === true) && n === repo.head) o.direct = true;
+    if (await this.installNow(o)) return o;
     this.offers.push(o); this.changed();
     this.count('mod_install_offered', o, { ok: !o.problem });
     if (open) await this.openWindow();
@@ -198,6 +211,14 @@ export class Hub {
       o.previous = { id, version: link.version, edited: link.edited, files: before.files };
     } catch { o.previous = { id, version: link.version, edited: link.edited, files: {} }; }
   }
+  // Installs without a confirm what needs none (`direct`). Changes made here to an installed mod would be lost, and an
+  // app that isn't turned on yet must be turned on first: those are asked about, and so is one that failed.
+  async installNow(o) {
+    if (!o.direct || o.problem || !o.app || o.needsEnable || o.previous?.edited) return false;
+    try { await this.install(o); } catch { return false; }
+    try { this.installed(o.app.id, o.mod.name); } catch {}
+    return true;
+  }
   // The app list changed: a mod waiting for an app that wasn't there is placed again.
   async appsChanged() {
     let moved = false;
@@ -205,6 +226,7 @@ export class Hub {
       if (!this.apps().some(a => a.group === 'ready')) break;
       Object.assign(o, { missing: false, problem: '', app: null, kind: 'install' }); delete o.needsEnable; delete o.previous;
       await this.place(o).catch(e => { o.problem = e.message; });
+      await this.installNow(o);
       moved = true;
     }
     if (moved) this.changed();
@@ -220,6 +242,9 @@ export class Hub {
     if (o.busy) return;
     const row = this.apps().find(a => a.id === o.app.id);
     if (o.app.id.startsWith('app:') && row?.state === 'enable') throw fail(`Turn on changes for ${o.app.name} first.`);
+    return this.install(o);
+  }
+  async install(o) {
     o.busy = true; this.changed();
     let result;
     try {
@@ -241,11 +266,11 @@ export class Hub {
     this.count('mod_install_cancelled', o);
     for (const id of o.queue) { this.handled.add(id); this.call('POST', `queue/${id}/done`, { body: { installed: false } }).catch(() => {}); }
   }
-  // An author's newer version, offered with the same confirm (and what changes) when the person asks.
+  // An author's newer version, when the person asks for it; one BeeDazzle doesn't stand behind gets the same confirm, with what changes.
   async update(app, id) {
     const link = this.links[app]?.[id], u = link && this.updates[link.id];
     if (!link || link.own || !u || !(u.head > link.version)) throw fail('There’s no newer version of this mod.');
-    await this.offer({ handle: u.handle, slug: u.slug, version: u.head, sha: u.sha, source: 'update' });
+    await this.offer({ handle: u.handle, slug: u.slug, version: u.head, sha: u.sha, source: 'update', direct: true });
   }
   async checkUpdates() {
     const ids = [...new Set(Object.values(this.links).flatMap(Object.values).map(l => l.id))];

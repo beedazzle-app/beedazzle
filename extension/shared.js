@@ -78,6 +78,9 @@ export function undoCode(modId) {
 })()`;
 }
 
+// Whether a copy of the mod runs on the current page that nothing can stop: its JavaScript registered no cleanup.
+export const stuckCode = (modId) => `({ ok: true, stuck: globalThis.__beedazzle?.[${J(modId)}]?.length === 0 })`;
+
 export function toUserScripts(mod) {
   const out = [];
   if (mod.js?.trim()) {

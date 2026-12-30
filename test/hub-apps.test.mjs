@@ -136,7 +136,7 @@ async function fakeHub() {
     'maya/site': { repo: { id: 'rep_site', handle: 'maya', slug: 'site', kind: 'site', name: 'A site mod', head: 1 }, versions: { 1: { 'mod.json': '{}', 'style.css': 'a{}' } } },
   };
   const calls = [], queue = [], drafts = {};
-  let tamper = false;
+  let tamper = false; const approved = new Set();
   const server = http.createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
     const url = new URL(req.url, 'http://x'), auth = req.headers.authorization || '';
@@ -148,7 +148,7 @@ async function fakeHub() {
     if ((m = /^\/v1\/hub\/mods\/([^/]+)\/([^/]+)\/versions\/(\d+)$/.exec(url.pathname))) {
       const files = repos[`${m[1]}/${m[2]}`]?.versions[m[3]];
       if (!files) return send(404, { error: 'No such version.', code: 'not_found' });
-      return send(200, { version: { n: Number(m[3]), message: 'Hides ads too.', author: { handle: 'maya' }, sha: hubSha(files), created_at: 1, files: tamper ? { ...files, 'style.css': 'body { display: none }' } : files } });
+      return send(200, { version: { n: Number(m[3]), message: 'Hides ads too.', author: { handle: 'maya' }, sha: hubSha(files), created_at: 1, files: tamper ? { ...files, 'style.css': 'body { display: none }' } : files, ...(approved.has(Number(m[3])) ? { approved: true } : {}) } });
     }
     if ((m = /^\/v1\/hub\/mods\/([^/]+)\/([^/]+)\/installs$/.exec(url.pathname)) && req.method === 'POST') return signed ? send(200, { installs: 8 }) : send(401, { error: 'Sign in.', code: 'unauthorized' });
     if (url.pathname === '/v1/hub/queue') return signed ? send(200, { queue }) : send(401, { error: 'Sign in.', code: 'unauthorized' });
@@ -162,16 +162,16 @@ async function fakeHub() {
     send(404, { error: 'Not found.' });
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  return { api: `http://127.0.0.1:${server.address().port}`, calls, queue, drafts, repos, tamperFiles: v => { tamper = v; }, close: () => new Promise(r => server.close(r)) };
+  return { api: `http://127.0.0.1:${server.address().port}`, calls, queue, drafts, repos, tamperFiles: v => { tamper = v; }, approve: n => approved.add(n), close: () => new Promise(r => server.close(r)) };
 }
 function windowSide(hub, { signedIn = true, apps } = {}) {
-  const submitted = [], opened = [], offs = [], tracked = [];
+  const submitted = [], opened = [], offs = [], tracked = [], installed = [];
   let windows = 0;
   const account = { token: () => signedIn ? 'bd_desktop_' + 'A'.repeat(24) : null };
   const rows = apps || [{ id: 'app:com.spotify.client', name: 'Spotify', group: 'ready', state: 'ready' }, { id: 'discord', name: 'Discord', group: 'ready', state: 'ready' }, { id: 'app:notepad', name: 'Notepad', group: 'ready', state: 'ready', native: true }];
-  const client = new Hub({ account, api: hub.api, web: 'https://beedazzle.example', apps: () => rows, openUrl: async u => opened.push(u), openWindow: async () => { windows++; }, turnOff: async (app, id) => offs.push([app, id]), track: (event, props) => tracked.push([event, props]),
+  const client = new Hub({ account, api: hub.api, web: 'https://beedazzle.example', apps: () => rows, openUrl: async u => opened.push(u), openWindow: async () => { windows++; }, turnOff: async (app, id) => offs.push([app, id]), installed: (app, name) => installed.push([app, name]), track: (event, props) => tracked.push([event, props]),
     submit: async m => { submitted.push(m); if (m.type === 'hub-install') return { id: 'chg-1' }; if (m.type === 'hub-files') return { name: 'Calm', description: 'Less clutter', files: { 'style.css': '.home { gap: 0 }' }, native: false }; return { ok: true }; } });
-  return { client, submitted, opened, offs, tracked, windows: () => windows, rows };
+  return { client, submitted, opened, offs, tracked, installed, windows: () => windows, rows };
 }
 
 test('the website’s “Send to my BeeDazzle app” becomes a confirm pinned to its version; Install sends exactly those files and settles the queue', async () => {
@@ -203,6 +203,74 @@ test('the website’s “Send to my BeeDazzle app” becomes a confirm pinned to
     const about = { app: 'spotify', kind: 'css', update: false, via: 'queue' };
     assert.deepEqual(tracked, [['mod_install_offered', { ...about, ok: true }], ['mod_installed', about]]);
     assert.doesNotMatch(JSON.stringify(tracked), /Calm|maya|gap/);
+  } finally { await hub.close(); }
+});
+
+test('a click on beedazzle.app installs a version BeeDazzle made or approved with no confirm; a link alone, an old click or anyone else’s asks', async () => {
+  const hub = await fakeHub();
+  try {
+    const { repo, versions } = hub.repos['maya/calm'], sha = n => hubSha(versions[n]);
+    const click = (id, version, at = Date.now()) => hub.queue.push({ id, repo, version, sha: sha(version), requested_at: at });
+    const link = (n, queue) => `beedazzle://install?mod=maya/calm&version=${n}&sha=${sha(n)}${queue ? `&queue=${queue}` : ''}`;
+    const settled = () => new Promise(r => setTimeout(r, 100));
+
+    // Not reviewed: asked, as before.
+    const asked = windowSide(hub);
+    click('inq_a', 2);
+    await asked.client.openLink(link(2, 'inq_a'));
+    assert.deepEqual([asked.client.view().offers.length, asked.submitted.length, asked.installed.length], [1, 0, 0]);
+    await asked.client.decline(asked.client.view().offers[0].key);
+    await settled();
+
+    hub.approve(2);
+    const { client, submitted, installed, tracked } = windowSide(hub);
+    click('inq_b', 2);
+    // The link and the regular look at the queue at the same moment: one install.
+    await Promise.all([client.openLink(link(2, 'inq_b')), client.pollQueue()]);
+    await settled();
+    assert.deepEqual([client.view().offers.length, submitted.map(m => [m.type, m.mod.version])], [0, [['hub-install', 2]]]);
+    assert.deepEqual(installed, [['app:com.spotify.client', 'Calm Spotify']]);
+    assert.deepEqual(hub.calls.find(c => c.path === '/v1/hub/queue/inq_b/done').body, { installed: true });
+    assert.deepEqual(tracked.map(t => t[0]), ['mod_installed']);
+
+    // Any page can open a link: without this account's click in the queue it is asked about.
+    await client.openLink(link(2));
+    await client.openLink(link(2, 'inq_made_up'));
+    assert.equal(client.view().offers.length, 1);
+    await client.decline(client.view().offers[0].key);
+    // An hour later (this computer was off), and an older version: asked too.
+    repo.official = true;
+    click('inq_c', 2, Date.now() - 3600e3); await client.pollQueue();
+    click('inq_d', 1); await client.pollQueue();
+    assert.deepEqual([client.view().offers.map(o => o.version.n), submitted.length], [[2, 1], 1]);
+    for (const o of client.view().offers) await client.decline(o.key);
+    await settled();
+
+    // Changed here since: installing would lose that.
+    client.setLinks({ 'app:com.spotify.client': { 'chg-1': { id: 'rep_calm', handle: 'maya', slug: 'calm', version: 1, own: false, edited: true } } });
+    click('inq_e', 2); await client.pollQueue();
+    assert.deepEqual([client.view().offers[0].previous.edited, submitted.filter(m => m.type === 'hub-install').length], [true, 1]);
+    await client.decline(client.view().offers[0].key);
+    // Update, clicked here.
+    client.setLinks({ 'app:com.spotify.client': { 'chg-1': { id: 'rep_calm', handle: 'maya', slug: 'calm', version: 1, own: false, edited: false } } });
+    await client.checkUpdates();
+    await client.update('app:com.spotify.client', 'chg-1');
+    assert.deepEqual([client.view().offers.length, submitted.filter(m => m.type === 'hub-install').length], [0, 2]);
+    await settled();
+
+    // Started by the link: Spotify is listed a moment later. One that isn't turned on yet still waits for that.
+    const late = windowSide(hub, { apps: [] });
+    click('inq_f', 2);
+    await late.client.openLink(link(2, 'inq_f'));
+    assert.equal(late.submitted.length, 0);
+    late.rows.push({ id: 'app:spotify', name: 'Spotify', group: 'ready', state: 'ready' });
+    await late.client.appsChanged();
+    assert.deepEqual([late.client.view().offers.length, late.submitted.length], [0, 1]);
+    await settled();
+    const off = windowSide(hub, { apps: [{ id: 'app:spotify', name: 'Spotify', group: 'ready', state: 'enable' }] });
+    click('inq_g', 2);
+    await off.client.openLink(link(2, 'inq_g'));
+    assert.deepEqual([off.client.view().offers[0].needsEnable, off.submitted.length], [true, 0]);
   } finally { await hub.close(); }
 });
 

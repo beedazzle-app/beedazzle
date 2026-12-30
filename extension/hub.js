@@ -1,18 +1,20 @@
 // The mod hub, from the extension's side (BeeDazzle's server is the other side):
 // - beedazzle.app asks to install a public site mod (runtime.onMessageExternal; the manifest's
-//   externally_connectable lets only that site ask). The extension fetches that exact version itself,
-//   checks its fingerprint, and shows the code in its own window (hub-install.html). Nothing is saved
-//   until the person clicks Install there. The site only ever learns the outcome.
+//   externally_connectable lets only that site ask). The extension fetches that exact version itself and
+//   checks its fingerprint. A click on Install there is all it takes for a version BeeDazzle stands behind
+//   (its own, or one it approved): the click is looked for in the page from the extension's own world, where
+//   the page can't fake one. Anything else is asked about in the extension's own window (hub-install.html),
+//   and nothing is saved until the person clicks Install there. The site only ever learns the outcome.
 // - Installed hub mods are ordinary mods with a `source`; once an hour (and when the side panel asks)
 //   the extension asks the hub whether they have new versions or were taken down. It never applies an
 //   update by itself. A mod BeeDazzle took down is switched off and stays off.
 // - The side panel's "Share publicly" sends a local mod to the hub as a draft and opens it on
 //   beedazzle.app, where the person reviews and publishes it.
 import { getMods, putMods, registerAll, userScriptsOn } from './shared.js';
-import { takeOff } from './actions.js';
+import { showOnOpenPages, takeOff } from './actions.js';
 import { track } from './analytics.js';
 import { cleanAi } from './ai-jobs.mjs';
-import { setAiAllowed, usesAi } from './change-ai.js';
+import { forgetAiAllowed, setAiAllowed, usesAi } from './change-ai.js';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
 const SITE = 'https://beedazzle.app';
@@ -77,9 +79,22 @@ let pending = null; // the one install waiting for an answer: { id, request, win
 async function hello() {
   const installed = {};
   for (const m of Object.values(await getMods())) {
-    if (REPO_ID.test(m.source?.repo_id ?? '')) installed[m.source.repo_id] = { version: m.source.version, sha: m.source.sha, enabled: m.enabled !== false };
+    if (REPO_ID.test(m.source?.repo_id ?? '')) installed[m.source.repo_id] = { version: m.source.version, sha: m.source.sha, enabled: m.enabled !== false, ...(m.source.edited ? { edited: true } : {}) };
   }
-  return { ok: true, version: chrome.runtime.getManifest().version, user_scripts: userScriptsOn(), installed };
+  return { ok: true, version: chrome.runtime.getManifest().version, user_scripts: userScriptsOn(), one_click: true, installed };
+}
+
+// Whether the person clicked or pressed a key on the page that is asking, in the last few seconds. Asked in the
+// extension's own world of that page: a script there can call click() or replace navigator.userActivation, but
+// neither shows here.
+async function justClicked(sender) {
+  if (sender?.tab?.id == null || sender.frameId !== 0 || !sender.documentId) return false;
+  try {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: sender.tab.id, documentIds: [sender.documentId] }, func: () => navigator.userActivation?.isActive === true, injectImmediately: true });
+    return r?.result === true;
+  } catch {
+    return false;
+  }
 }
 
 // Fetches the version from the hub itself (whatever the site said), checks it, and returns what the
@@ -124,11 +139,13 @@ async function prepare(handle, slug, n, id, seen) {
     name: text(repo.name || meta.name || where, 80), summary: text(repo.summary, 300), license: text(repo.license || meta.license, 40),
     version: n, sha: version.sha, head: Number.isInteger(repo.head) ? repo.head : n, head_sha: typeof repo.sha === 'string' ? repo.sha : null,
     matches: [...matches], css, js, ai, previous: Number.isInteger(existing?.source?.version) ? existing.source.version : null, edited: !!existing?.source?.edited,
+    // Only the newest version: an older one may have been replaced for a reason.
+    trusted: (repo.official === true || version.approved === true) && n === repo.head,
     expires_at: Date.now() + CONFIRM_MS,
   };
 }
 
-async function install(msg) {
+async function install(msg, sender) {
   const { handle, slug, version: n, sha: seen } = msg ?? {};
   if (!NAME.test(handle ?? '') || !NAME.test(slug ?? '') || !Number.isInteger(n) || n < 1) return fail('failed', 'That isn’t a mod address BeeDazzle can install from.');
   if (seen != null && !/^[0-9a-f]{64}$/.test(seen)) return fail('sha_mismatch', 'That fingerprint isn’t one BeeDazzle can check, so it won’t install the mod.');
@@ -138,7 +155,14 @@ async function install(msg) {
   }
   const slot = (pending = { id: crypto.randomUUID() });
   try {
+    const clicked = await justClicked(sender); // first: Chrome forgets a click after five seconds
     slot.request = await prepare(handle, slug, n, slot.id, seen);
+    // Changes made here to an installed mod would be lost: that is asked about.
+    if (clicked && slot.request.trusted && !slot.request.edited) {
+      const result = await installed(slot.request, { asked: false });
+      finish(slot, result);
+      return result;
+    }
     await chrome.storage.session.set({ hubRequest: slot.request });
     const answer = new Promise((resolve) => (slot.resolve = resolve));
     const win = await chrome.windows.create({ type: 'popup', width: 520, height: 720, focused: true, url: `hub-install.html?req=${slot.id}` });
@@ -189,13 +213,7 @@ async function decide(req, yes) {
     }
     return { ok: true };
   }
-  let result;
-  try {
-    await save(request);
-    result = { ok: true, installed: true, version: request.version, sha: request.sha, repo_id: request.repo_id };
-  } catch (e) {
-    result = fail('failed', String(e?.message || e));
-  }
+  const result = await installed(request, { asked: true });
   if (slot) finish(slot, result);
   else {
     track(result.ok ? 'mod_installed' : 'error', result.ok ? facts(request) : { type: 'hub_install', message: result.error });
@@ -204,8 +222,19 @@ async function decide(req, yes) {
   return result;
 }
 
-async function save(request) {
+async function installed(request, how) {
+  try {
+    await save(request, how);
+    return { ok: true, installed: true, version: request.version, sha: request.sha, repo_id: request.repo_id };
+  } catch (e) {
+    return fail('failed', String(e?.message || e));
+  }
+}
+
+// `asked`: the person answered the install window, which shows what the mod asks AI.
+async function save(request, { asked }) {
   const id = `hub-${request.repo_id}`;
+  let before, after;
   await navigator.locks.request('beedazzle-mod-edit', async () => {
     const mods = await getMods();
     const existing = mods[id];
@@ -220,8 +249,10 @@ async function save(request) {
       source: { repo_id: request.repo_id, handle: request.handle, slug: request.slug, version: request.version, sha: request.sha, url: request.url },
     };
     mods[id] = mod;
-    // The window that was just answered showed what it asks AI, and on which sites.
-    if (usesAi(mod)) await setAiAllowed(mod, true);
+    // Without the window, a mod that asks AI asks for that by itself the first time (change-ai.js), and again
+    // when an update asks something else.
+    if (asked && usesAi(mod)) await setAiAllowed(mod, true);
+    else if (JSON.stringify(existing?.ai ?? null) !== JSON.stringify(mod.ai ?? null)) await forgetAiAllowed(id);
     await putMods(mods);
     const errors = (await registerAll()).filter((e) => e.startsWith(`${id}--`));
     if (errors.length && userScriptsOn()) {
@@ -231,7 +262,10 @@ async function save(request) {
       await registerAll();
       throw new Error(`Chrome refused this mod: ${errors.join('; ')}`);
     }
+    [before, after] = [existing ?? null, mod];
   });
+  // Not waited for: the mod is installed, whatever its JavaScript does on those pages.
+  showOnOpenPages(before, after).catch(() => {});
   const { hubStatus = {} } = await chrome.storage.local.get('hubStatus');
   hubStatus[request.repo_id] = { head: Math.max(request.head, request.version), sha: request.head_sha, status: 'public', reason: null, url: request.url, checked_at: Date.now() };
   await chrome.storage.local.set({ hubStatus });
@@ -343,7 +377,7 @@ function onExternal(msg, sender, reply) {
   if (!fromSite(sender)) return false;
   const answer = (p) => (p.then(reply, (e) => reply(fail('failed', String(e?.message || e)))), true);
   if (msg?.type === 'beedazzle-hub-hello') return answer(hello());
-  if (msg?.type === 'beedazzle-hub-install') return answer(install(msg));
+  if (msg?.type === 'beedazzle-hub-install') return answer(install(msg, sender));
   return false;
 }
 

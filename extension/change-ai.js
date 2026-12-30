@@ -4,7 +4,8 @@
 // a short text, or null: leave the page as it is.
 //
 // - Nothing is sent until the person allowed this change to use AI on its sites, in BeeDazzle's own window
-//   (ai-allow.html), which opens once per change. Installing a mod from the hub shows the same and allows it.
+//   (ai-allow.html), which opens once per change. The hub's install window (hub-install.html) shows the same and
+//   allows it; a mod installed with one click, without that window, asks here.
 // - An answer is kept in this browser (local storage `aiAnswers:<change>`, by a hash of the instruction and
 //   the text, never the text), so the same post is asked about once however often the page draws it.
 // - Texts asked for at about the same time go together, and each answer goes back as soon as it is there.
@@ -47,6 +48,18 @@ export function setAiAllowed(mod, yes) {
   return navigator.locks.request('beedazzle-ai-allowed', async () => {
     const { aiAllowed = {} } = await chrome.storage.local.get('aiAllowed');
     await chrome.storage.local.set({ aiAllowed: { ...aiAllowed, [mod.id]: yes ? { matches: [...mod.matches] } : false } });
+  });
+}
+
+/** Asks again the next time it wants AI, unless the person said not now. */
+export function forgetAiAllowed(id) {
+  return navigator.locks.request('beedazzle-ai-allowed', async () => {
+    const { aiAllowed = {} } = await chrome.storage.local.get('aiAllowed');
+    if (!aiAllowed[id]) return;
+    delete aiAllowed[id];
+    await chrome.storage.local.set({ aiAllowed });
+    const { aiAsked = [] } = await chrome.storage.session.get('aiAsked');
+    await chrome.storage.session.set({ aiAsked: aiAsked.filter((x) => x !== id) });
   });
 }
 

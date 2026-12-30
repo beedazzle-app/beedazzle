@@ -7,8 +7,8 @@
 // { id: updatedAt }, deleted: { id: { at, base } }, skipped: { id: updatedAt } }. A change whose
 // updatedAt isn't the one in `synced` was made here since; one in `synced` that is gone was deleted here.
 // So nothing that edits changes has to know about syncing.
-import { getMods, registerAll, runInTab, undoCode, userScriptsOn } from './shared.js';
-import { applyNow } from './actions.js';
+import { getMods, registerAll } from './shared.js';
+import { showOnOpenPages } from './actions.js';
 import { cleanAi } from './ai-jobs.mjs';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
@@ -192,20 +192,6 @@ async function take(r, have, sentDeleted) {
     if (was.size) await registerAll();
     after = mods;
   });
-  for (const [id, before] of was) await show(before, after[id] ?? null).catch(() => {});
+  for (const [id, before] of was) await showOnOpenPages(before, after[id] ?? null).catch(() => {});
   return dropped;
-}
-
-// Puts a change from another computer on the pages open here. Turning one off there never reloads a page
-// here, which could lose what is being typed into it: what its JavaScript can't undo goes at the next load.
-async function show(before, after) {
-  const on = after && after.enabled !== false;
-  const was = before && before.enabled !== false;
-  if (on && was && before.css === after.css && before.js === after.js && J(before.ai ?? null) === J(after.ai ?? null) && J(before.matches) === J(after.matches)) return;
-  const tabsOf = (m) => chrome.tabs.query({ url: m.matches, discarded: false }).catch(() => []);
-  const now = on ? await tabsOf(after) : [];
-  if (was && before.js?.trim() && userScriptsOn()) {
-    for (const t of await tabsOf(before)) if (!now.some((x) => x.id === t.id)) await runInTab(t.id, undoCode(before.id));
-  }
-  for (const t of now) await applyNow(after, t);
 }
