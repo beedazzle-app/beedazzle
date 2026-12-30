@@ -11,7 +11,7 @@
 // - The side panel's "Share publicly" sends a local mod to the hub as a draft and opens it on
 //   beedazzle.app, where the person reviews and publishes it.
 import { getMods, putMods, registerAll, userScriptsOn } from './shared.js';
-import { takeOff } from './actions.js';
+import { showOnOpenPages, takeOff } from './actions.js';
 import { track } from './analytics.js';
 import { cleanAi } from './ai-jobs.mjs';
 import { forgetAiAllowed, setAiAllowed, usesAi } from './change-ai.js';
@@ -234,6 +234,7 @@ async function installed(request, how) {
 // `asked`: the person answered the install window, which shows what the mod asks AI.
 async function save(request, { asked }) {
   const id = `hub-${request.repo_id}`;
+  let before, after;
   await navigator.locks.request('beedazzle-mod-edit', async () => {
     const mods = await getMods();
     const existing = mods[id];
@@ -261,7 +262,10 @@ async function save(request, { asked }) {
       await registerAll();
       throw new Error(`Chrome refused this mod: ${errors.join('; ')}`);
     }
+    [before, after] = [existing ?? null, mod];
   });
+  // Not waited for: the mod is installed, whatever its JavaScript does on those pages.
+  showOnOpenPages(before, after).catch(() => {});
   const { hubStatus = {} } = await chrome.storage.local.get('hubStatus');
   hubStatus[request.repo_id] = { head: Math.max(request.head, request.version), sha: request.head_sha, status: 'public', reason: null, url: request.url, checked_at: Date.now() };
   await chrome.storage.local.set({ hubStatus });

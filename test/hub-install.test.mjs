@@ -14,7 +14,7 @@ const event = () => {
   const fns = [];
   return { addListener: (f) => fns.push(f), fns };
 };
-let local, session, windows, registered, active, injected, hub;
+let local, session, windows, registered, active, injected, hub, open, ran;
 const area = (read) => ({
   async get(keys) { return Object.fromEntries([].concat(keys).filter((k) => k in read()).map((k) => [k, structuredClone(read()[k])])); },
   async set(update) { Object.assign(read(), structuredClone(update)); },
@@ -32,7 +32,7 @@ globalThis.chrome = {
   storage: { local: area(() => local), session: area(() => session), onChanged: event() },
   alarms: { create: async () => {}, get: async () => ({}), onAlarm: event() },
   windows: { create: async (info) => (windows.push(info), { id: windows.length }), update: async () => {}, remove: async () => {}, onRemoved },
-  tabs: { query: async () => [], onRemoved: event() },
+  tabs: { query: async () => open, onRemoved: event() },
   debugger: { onEvent: event(), onDetach: event() },
   // The one script the install puts in the page: it reads the page's real activation, which `active` stands for.
   scripting: { async executeScript(o) {
@@ -41,7 +41,7 @@ globalThis.chrome = {
     return [{ result: active }];
   } },
   userScripts: {
-    getScripts: async () => [...registered.values()], configureWorld: async () => {}, execute: async () => [{ result: { ok: true } }],
+    getScripts: async () => [...registered.values()], configureWorld: async () => {}, execute: async ({ target, js: [{ code }] }) => (ran.push([target.tabId, code]), [{ result: await open.find((t) => t.id === target.tabId).run?.(code) ?? { ok: true } }]),
     register: async (list) => list.forEach((s) => registered.set(s.id, s)),
     unregister: async ({ ids } = {}) => (ids ?? [...registered.keys()]).forEach((id) => registered.delete(id)),
   },
@@ -78,6 +78,8 @@ test.beforeEach(() => {
   windows = [];
   registered = new Map();
   injected = [];
+  open = [];
+  ran = [];
   active = true;
   hub = { repo: { id: 'rep_calm', handle: 'maya', slug: 'calm', kind: 'site', name: 'Calm', matches: [], head: 1, official: true }, versions: { 1: version(1) } };
 });
@@ -156,6 +158,38 @@ test('a mod that asks AI installs with a click, but may only ask once the person
   hub.versions[4] = version(4, {}, asks('Something else.'));
   await press(4);
   assert.equal(local.aiAllowed['hub-rep_calm'], false, 'not now stays not now');
+});
+
+// What ran in a tab: the numbers its versions log, in order.
+const started = (id) => ran.filter(([tab, code]) => tab === id && code.includes('console.log(')).map(([, code]) => Number(/console\.log\((\d+)\)/.exec(code)[1]));
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+test('an installed mod starts on the pages that are open, and the answer doesn’t wait for them', async () => {
+  open = [{ id: 7, run: () => new Promise(() => {}) }, { id: 8 }];
+  assert.equal((await press()).ok, true);
+  await settle();
+  assert.deepEqual(started(8), [1], 'a page whose script never ends doesn’t hold up another');
+  const css = injected.filter((o) => o.target.tabId === 8);
+  assert.deepEqual(css.map((o) => o.args.slice(0, 2)), [['hub-rep_calm', files(1)['style.css']]]);
+});
+
+test('an update replaces the version running on an open page, but never runs beside one it can’t stop', async () => {
+  open = [{ id: 7 }, { id: 8, run: (code) => (code.includes('stuck:') ? { ok: true, stuck: true } : { ok: true }) }];
+  await press();
+  await settle();
+  hub.repo.head = 2;
+  hub.versions[2] = version(2);
+  await press(2);
+  await settle();
+  assert.deepEqual(started(7), [1, 2]);
+  assert.deepEqual(started(8), [1], 'its JavaScript goes at the next load');
+  assert.equal(injected.filter((o) => o.target.tabId === 8).at(-1).args[1], files(2)['style.css'], 'its CSS at once');
+  local.mods['hub-rep_calm'].enabled = false;
+  hub.repo.head = 3;
+  hub.versions[3] = version(3);
+  await press(3);
+  await settle();
+  assert.deepEqual(started(7), [1, 2], 'a mod that is off stays off');
 });
 
 test('a click doesn’t get past a wrong fingerprint', async () => {

@@ -1,7 +1,7 @@
 // What BeeDazzle can do in the browser: read and act on tabs, save/apply/switch off mods, and
 // debug pages. Used by the side panel (Claude API mode, the mod list) and by the background
 // worker (agents over the cloud or the local bridge), so nothing here touches the panel's DOM.
-import { getMods, putMods, newModId, registerAll, runInTab, updateCSS, jsCode, undoCode, userScriptsOn } from './shared.js';
+import { getMods, putMods, newModId, registerAll, runInTab, updateCSS, jsCode, stuckCode, undoCode, userScriptsOn } from './shared.js';
 import { pageOutline, pageText, queryPage, findText } from './page-tools.js';
 import { act, captureTab, consoleLog, networkLog, send as cdpSend } from './cdp.js';
 import { track } from './analytics.js';
@@ -67,6 +67,24 @@ export async function applyNow(mod, tab) {
     if (!r.ok) errors.push(`JS: ${r.error}`);
   }
   return errors;
+}
+
+// Puts a change that was just installed, or came from another computer, on the pages that are open. It never
+// reloads a page, which could lose what is being typed into it: what the JavaScript running there can't undo
+// goes at the next load, and until then its new version isn't started beside it.
+export async function showOnOpenPages(before, after) {
+  const on = after && after.enabled !== false;
+  const was = before && before.enabled !== false;
+  if (on && was && before.css === after.css && before.js === after.js && J(before.ai ?? null) === J(after.ai ?? null) && J(before.matches) === J(after.matches)) return;
+  const tabsOf = (m) => chrome.tabs.query({ url: m.matches, discarded: false }).catch(() => []);
+  const ran = was && before.js?.trim() && userScriptsOn();
+  const now = on ? await tabsOf(after) : [];
+  if (ran) for (const t of await tabsOf(before)) if (!now.some((x) => x.id === t.id)) await runInTab(t.id, undoCode(before.id));
+  // All at once: a change's JavaScript may wait on its page for as long as it likes.
+  await Promise.all(now.map(async (t) => {
+    const stuck = ran && (await runInTab(t.id, stuckCode(before.id))).stuck;
+    await applyNow(stuck ? { ...after, js: '' } : after, t);
+  }));
 }
 
 // All packaged changes register cleanup. Stop them in place so switching off
