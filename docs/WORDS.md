@@ -18,6 +18,7 @@ This is about what people read. Code, the API, storage keys, tool names and anal
 | Getting rid of a change or a chat | **Delete** ("Delete “Dark mode”?") | Remove, trash, discard | panel, Advanced settings, app, activity ("Deleted a change") |
 | Going back one step | **Undo** ("Undo last change") | revert, roll back, restore | panel, app, menu |
 | The Chrome extension | **the BeeDazzle extension**, or **the extension** | the plugin, the add-on, BeeDazzle in Chrome | everywhere |
+| The extension's name in the Chrome Web Store and Chrome's own lists | **BeeDazzle: change any website with AI** | a second slogan, a list of sites or products | `extension/manifest.json`, the store page |
 | The extension's chat | **the panel** (the BeeDazzle panel) | side panel, sidebar, quick panel, popup | extension, dashboard, docs |
 | The extension's older full panel | **Advanced settings** | settings panel, side panel, options | panel's bee menu, setup page, dashboard Setup |
 | Ctrl+Shift+K | **the menu** ("press Ctrl+Shift+K") | palette, command palette, keybind menu | docs, setup page |

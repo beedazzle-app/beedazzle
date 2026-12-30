@@ -32,22 +32,38 @@ over by themselves. A new extension version goes out by uploading its `--store` 
 
 ## Package
 
-Upload `dist/beedazzle-0.14.1.zip`. Name, summary, version and icons come from the manifest.
+Upload `dist/beedazzle-0.14.2.zip`. Name, summary, version and icons come from the manifest.
+The name says what BeeDazzle does ("BeeDazzle: change any website with AI") because people search the store and Google
+for that, not for "BeeDazzle"; `short_name` keeps it "BeeDazzle" where Chrome has little room.
 
 ## Store listing
 
 **Description**
 
 ```
+BeeDazzle lets you change any website by asking AI. Say what you want in plain words, like "hide the Shorts shelf" or "make this page dark", and the page changes. It stays that way on every visit until you turn it off. You don't need to know how to code.
+
 Bee the change you want to see.
 
-Change any website by asking. BeeDazzle connects Chrome to your AI agent so it can read the pages you see, operate them, and permanently restyle them. Use Claude Code or Codex on your own computer through the BeeDazzle app, connect another agent through your BeeDazzle account, or use a model directly with your own API key. Signed in to BeeDazzle, you can also use Claude and GPT through BeeDazzle AI, with free credits for the first 100 accounts.
+THINGS YOU CAN ASK FOR
+- Hide what you don't want to see, like the Shorts shelf on YouTube
+- Make a bright site dark
+- Widen a cramped article and make its text bigger
+- Add a button or a keyboard shortcut that a site is missing
+- Restyle a page with your own colors and fonts
+- Find out why a page isn't working
 
 ASK FROM ANY PAGE
-Open BeeDazzle from the toolbar and say what you want changed, by typing or dictating. Each site gets its own chat in the BeeDazzle panel, and you see every step your agent takes. Press Ctrl+Shift+K (Cmd+Shift+K on Mac) for a small menu on the page itself.
+Open BeeDazzle from the toolbar and say what you want changed, by typing or dictating. Each site gets its own chat in the BeeDazzle panel, and you see every step the AI takes. Press Ctrl+Shift+K (Cmd+Shift+K on Mac) for a small menu on the page itself.
 
 CHANGES THAT STAY
-Each change is a small piece of CSS and/or JavaScript that runs on that site on every visit until you turn it off. Hide the Shorts shelf on YouTube, make Hacker News dark, widen a cramped article, add a missing keyboard shortcut. Click the site's name at the top of the panel to turn a change off, delete it, or undo the last change. Sign in to BeeDazzle and your changes are in Chrome on all your computers.
+Each change is a small piece of CSS and/or JavaScript that runs on that site on every visit until you turn it off. Click the site's name at the top of the panel to turn a change off, delete it, or undo the last change. Sign in to BeeDazzle and your changes are in Chrome on all your computers.
+
+PICK THE AI THAT DOES THE WORK
+- BeeDazzle AI: sign in and use Claude and GPT with your credits. The first 100 accounts get free credits.
+- Claude Code or Codex on your own computer, through the BeeDazzle app
+- A model with your own API key
+- Another agent, connected through your BeeDazzle account
 
 SHARE AND INSTALL MODS
 Publish a mod to beedazzle.app/mods so others can use it, or browse what others made. Every public mod shows its full code and its history, and anyone can suggest a change to it or make their own copy. Install one in a click: BeeDazzle first shows you the code and the sites it will run on, and saves nothing until you confirm.
@@ -66,11 +82,11 @@ LOCKED DOWN
 
 HOW IT WORKS
 1. Install the extension. The page that opens walks you through the rest and ticks each step off.
-2. Install the BeeDazzle app (beedazzle.app/docs) and sign in to Claude Code or Codex. Chrome connects to the app by itself.
+2. Sign in to use BeeDazzle AI, or install the BeeDazzle app (beedazzle.app/docs) and sign in to Claude Code or Codex. Chrome connects to the app by itself.
 3. Click Turn on next to "Allow User Scripts" and switch it on in Chrome, so saved changes can run.
 4. Ask for a change.
 
-No app or AI subscription? Pick a Cloud model in the panel: BeeDazzle AI runs it with your credits. Prefer another agent through your BeeDazzle account, or a model with your own API key? Add it in Advanced settings.
+Switch between BeeDazzle AI, Claude Code and Codex in the panel's model picker. Your own API key and other agents are in Advanced settings.
 
 Privacy: with the app, pages go from Chrome to your own computer and then only to your agent's provider. Signed in to BeeDazzle, the changes you save are kept in your account so your other computers have them. Through your BeeDazzle account, page content passes through our server on its way to the agent you connected and is not stored. With BeeDazzle AI, your conversation and the page content it needs go through our server to Amazon Bedrock, which runs the model and doesn't store it; we keep the chat's text so you can read it on your dashboard, until you delete it. A change that uses AI by itself, such as one that turns posts into plain English, sends words from its pages to our server and Amazon Bedrock only after you allow it for that change; those words and the answers aren't kept. BeeDazzle counts which of its features are used (never what you type or the pages you visit) to make it better; turn off "Share usage analytics" in the panel's menu to stop it. Full policy: https://beedazzle.app/privacy
 ```
