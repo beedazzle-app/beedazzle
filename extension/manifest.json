@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "BeeDazzle",
-  "version": "0.14.1",
-  "description": "Change any website by asking. Your AI agent reads and edits the pages you see, and the changes stay.",
+  "name": "BeeDazzle: change any website with AI",
+  "short_name": "BeeDazzle",
+  "version": "0.14.2",
+  "description": "Say what you want different on a website and AI changes it for you: hide, restyle, fix or add things. Your changes stay.",
   "homepage_url": "https://beedazzle.app",
   "minimum_chrome_version": "135",
   "icons": {
