@@ -1499,7 +1499,10 @@ async function answerOffer(o, yes) {
   } catch (e) { showError(e.message); }
 }
 // The code, or for an update the lines that change with a little context around them.
+// Characters that reorder the text around them can make code read as something it isn't: they are written out.
+const plainCode = text => String(text).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, c => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
 function codeView(before, after, changesOnly) {
+  before = plainCode(before); after = plainCode(after);
   if (!changesOnly) return el('pre', { class: 'hub-code', tabindex: '0' }, document.createTextNode(after || before));
   const rows = lineDiff(before, after);
   if (!rows) return el('pre', { class: 'hub-code', tabindex: '0' }, document.createTextNode(after));

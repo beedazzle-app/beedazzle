@@ -2,15 +2,36 @@ import { execTool, modsFor, modSummary, activeTab, editable, undoLatest, loaded 
 import { getMods } from './shared.js';
 import { track } from './analytics.js';
 export const COMPANION = 'http://127.0.0.1:8798';
+const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function signed(token, parts) {
+  const utf8 = new TextEncoder(), key = await crypto.subtle.importKey('raw', utf8.encode(token), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, utf8.encode(parts.join('\n'))));
+}
+// This extension and the app show each other that they hold the pairing's token without sending it
+// (desktop/core.mjs, RequestSigns): each request is signed, and so is each answer. Once an app has signed one
+// (`companionProves`), only signed answers count. An app from before 0.21.1 doesn't sign and gets the token
+// itself until it is updated.
 export async function companionFetch(route, body) {
-  const { companionToken } = await chrome.storage.local.get('companionToken');
+  const { companionToken, companionProves } = await chrome.storage.local.get(['companionToken', 'companionProves']);
+  const token = route.startsWith('/pair/') ? null : companionToken;
+  const method = body === undefined ? 'GET' : 'POST', sent = body === undefined ? '' : JSON.stringify(body);
+  const nonce = hex(crypto.getRandomValues(new Uint8Array(16))), time = String(Date.now());
+  const authorization = !token ? null : companionProves ? `BeeDazzle ${await signed(token, ['request', method, route, nonce, time, sent])}` : `Bearer ${token}`;
   const response = await fetch(COMPANION + route, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: { 'content-type': 'application/json', 'x-beedazzle': '1', 'x-beedazzle-extension': chrome.runtime.id, ...(companionToken ? { authorization: `Bearer ${companionToken}` } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(5000), cache: 'no-store',
+    method, headers: { 'content-type': 'application/json', 'x-beedazzle': '1', 'x-beedazzle-extension': chrome.runtime.id, 'x-beedazzle-nonce': nonce, 'x-beedazzle-time': time, ...(authorization ? { authorization } : {}) },
+    body: body === undefined ? undefined : sent, signal: AbortSignal.timeout(5000), cache: 'no-store',
   });
-  const data = await response.json();
-  if (!response.ok) { if (response.status === 401) await chrome.storage.local.remove('companionToken'); throw new Error(data.error || 'The BeeDazzle app could not connect.'); }
+  const answer = await response.text();
+  const proved = !!token && response.headers.get('x-beedazzle-proof') === await signed(token, ['answer', nonce, String(response.status), answer]);
+  // Paired again while this was on its way: the answer says nothing about the new pairing.
+  const current = !!token && (await chrome.storage.local.get('companionToken')).companionToken === token;
+  if (proved && !companionProves && current) await chrome.storage.local.set({ companionProves: true });
+  // Paired with another browser since, or an older app put back: connect again.
+  if (response.status === 401) { if (current) await chrome.storage.local.remove(['companionToken', 'companionProves']); }
+  else if (token && companionProves && !proved) throw new Error('Something else is answering in place of the BeeDazzle app. Restart the BeeDazzle app, then try again.');
+  let data = {};
+  try { data = JSON.parse(answer) ?? {}; } catch {}
+  if (!response.ok) throw new Error(data.error || 'The BeeDazzle app could not connect.');
   return data;
 }
 
@@ -23,6 +44,7 @@ export async function pairWithApp(onCode = () => {}) {
     if (!pair.approved || !first) await new Promise((r) => setTimeout(r, 1000));
     const result = await companionFetch('/pair/poll', { id: pair.id });
     if (!result.token) continue;
+    await chrome.storage.local.remove('companionProves');
     await chrome.storage.local.set({ companionToken: result.token, brain: 'companion' });
     await chrome.runtime.sendMessage({ type: 'beedazzle-kick' }).catch(() => {});
     track('app_paired', { kind: pair.approved ? 'store' : 'code' });

@@ -5,6 +5,15 @@ support@beedazzle.app, please not in a public issue.
 
 ## In the browser
 - Changes run as Chrome user scripts in an isolated world unless an agent asks for the page's world.
+- What a web page's side of the extension can reach (extension/pages.js): the extension's storage (sign-ins, keys,
+  chats, saved changes) is open to its own pages and background only, not to content scripts. The one that applies
+  CSS changes asks the background and gets the CSS of its own site's changes, nothing else. The Ctrl+Shift+K menu can
+  ask only from a tab where the person opened it, for that tab, and can switch only the changes on that page.
+- A request answered in the cloud (BeeDazzle AI or the person's own key) stays on the site it was asked on: it stops when
+  the tab goes to another site, and it can edit or delete only the changes on that page. A change of its that runs
+  code, or loads something from an address, on other sites too is saved switched off, for the person to check and turn on.
+  What a page says is passed to the model as material, not as a request. Password fields' values are never in it.
+- Code shown before a mod is installed or updated writes out characters that reorder text, as `[U+202E]`.
 - Pages Chrome protects (`chrome://`, the Web Store) can't be touched.
 - DevTools-protocol tools (real input, network and console capture, raw commands) attach Chrome's
   debugger, which shows its "started debugging this browser" bar while attached; it detaches after
@@ -18,6 +27,15 @@ support@beedazzle.app, please not in a public issue.
   a script in BeeDazzle's data folder (`native-host/`). The script starts BeeDazzle in the
   background and exits; it reads nothing the extension sends and answers nothing, so all the
   extension can do with it is open the app. The app writes it again whenever it starts.
+
+## The extension and the BeeDazzle app
+- The app listens on 127.0.0.1:8798 only and refuses requests from web pages (Host and Origin are checked). On Linux it
+  also refuses other accounts on the computer.
+- Connecting them makes a token that both keep. After that each side shows the other that it has the token without
+  sending it: the extension signs every request (HMAC-SHA-256 over the method, path, body, a new nonce and the time; each
+  counts once, for a minute), and the app signs every answer over that nonce. Once the app has signed an answer, the
+  extension does nothing an unsigned one says. (An app older than 0.21.1 or an extension older than 0.14.1 uses the token
+  itself, until it is updated.)
 
 ## Usage analytics in the extension and the app
 The extension and the BeeDazzle app count which of their features are used (docs/ANALYTICS.md has every

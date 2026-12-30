@@ -27,6 +27,7 @@ export function pageOutline(maxChars, selector) {
     let attrs = '';
     for (const name of ATTRS) {
       const value = node.getAttribute(name);
+      if (name === 'value' && /^(password|hidden)$/i.test(node.type ?? '')) continue; // a page's tokens are not for the model
       if (value) attrs += ` ${name}="${clip(value.replace(/\s+/g, ' '), name === 'class' ? 80 : 60)}"`;
     }
     if (tag === 'svg') {
