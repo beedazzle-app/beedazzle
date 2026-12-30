@@ -270,12 +270,15 @@ const TOKEN = 'bd_desktop_test';
 
 await check('BeeDazzle: someone signed in with no key of their own starts on it; a choice or a kept key wins', () => {
   const s = apiSettings({ accountToken: TOKEN, cloudToken: 'bd_browser_test', cloudApi: `${API}/` });
-  assert.deepEqual([s.provider, s.key, s.api, s.model], ['beedazzle', TOKEN, API, 'claude-opus-5-5']);
+  assert.deepEqual([s.provider, s.key, s.api, s.model], ['beedazzle', TOKEN, API, 'claude-auto']);
   // The browser's Cloud link signs in too.
   assert.deepEqual([apiSettings({ cloudToken: 'bd_browser_test' }).provider, apiSettings({ cloudToken: 'bd_browser_test' }).key], ['beedazzle', 'bd_browser_test']);
   assert.equal(apiSettings({ accountToken: TOKEN }).api, 'https://api.beedazzle.app');
-  // Until the server says which, its five models, Claude Opus 5.5 first.
-  assert.deepEqual(beedazzleModels(null).map((m) => m.id), ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6.3-astra', 'gpt-6.2-sol']);
+  // Until the server says which, Auto and its six models.
+  assert.deepEqual(beedazzleModels(null).map((m) => m.id), ['claude-auto', 'claude-opus-5-5', 'claude-sonnet-5-6', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6.3-astra', 'gpt-6.2-sol']);
+  // Whoever has a model saved keeps it, and a Claude key of one's own still starts on Opus.
+  assert.equal(apiSettings({ accountToken: TOKEN, models: { beedazzle: 'claude-opus-5-5' } }).model, 'claude-opus-5-5');
+  assert.equal(apiSettings({ apiKey: 'sk-ant-1' }).model, 'claude-opus-5-5');
   assert.deepEqual(beedazzleModels({ models: [{ id: 'gpt-6.2-sol' }] }).map((m) => m.id), ['gpt-6.2-sol']);
   assert.equal(apiSettings({ accountToken: TOKEN, models: { beedazzle: 'gpt-6.3-astra' } }).model, 'gpt-6.3-astra');
   // A provider they saved wins, and someone with a Claude key keeps Anthropic.
@@ -371,6 +374,17 @@ await check('BeeDazzle: a Claude model goes through its Anthropic endpoint with 
   assert.equal(own[0][1].fallbacks, 'default');
 });
 
+await check('Claude: Haiku thinks at effort high, every other choice at medium; Auto is sent as it is, for the server to pick', async () => {
+  const sent = [];
+  const fetch = async (url, init) => (sent.push([String(url), JSON.parse(init.body)]), claudeStream([{ type: 'text', text: 'ok' }], 'end_turn'));
+  const run = (provider, model) => runChat({ provider, Anthropic, api: API, apiKey: TOKEN, model, messages: [{ role: 'user', content: 'x' }], fetch, execTool: async () => ({}), onEvent: () => {} });
+  for (const model of ['claude-auto', 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-5']) await run('beedazzle', model);
+  await run('anthropic', 'claude-haiku-5-5');
+  assert.deepEqual(sent.map(([, b]) => [b.model, b.output_config.effort]), [['claude-auto', 'medium'], ['claude-haiku-5-5', 'high'], ['claude-sonnet-5-6', 'medium'], ['claude-opus-5-5', 'medium'], ['claude-haiku-5-5', 'high']]);
+  assert.match(sent[0][0], new RegExp(`^${API}/v1/ai/anthropic/v1/messages`));
+  assert.deepEqual(sent[0][1].thinking, { type: 'adaptive' });
+});
+
 const runOnce = (model, fetch, signal) => runChat({ provider: 'beedazzle', Anthropic, api: API, apiKey: TOKEN, model, messages: [{ role: 'user', content: 'x' }], fetch, signal, execTool: async () => ({}), onEvent: () => {} }).then(() => null, (e) => e);
 const SAID = 'You have used your $10 of free credits. Add your own key on your dashboard to keep going.';
 
@@ -432,6 +446,8 @@ await check('BeeDazzle: the credits in words', () => {
   assert.equal(outOfCredits(balance({ left_usd: 0 }), 'claude-opus-5-5'), true);
   assert.equal(outOfCredits(balance({ left_usd: 0.004 }), 'claude-opus-5-5'), false);
   // A model on a key they added doesn't touch the credits.
+  const ownAuto = { ...balance({}), models: [{ id: 'claude-auto', label: 'Auto', provider: 'anthropic', via: 'own_key', auto: true }] };
+  assert.equal(creditsSentence(ownAuto, 'claude-auto'), 'Auto runs on your Anthropic key, not on your credits.');
   assert.equal(creditsText(balance({ left_usd: 0 }), 'gpt-6.3-astra'), 'Using your OpenAI key');
   assert.equal(outOfCredits(balance({ left_usd: 0 }), 'gpt-6.3-astra'), false);
   // Before the first request, while there are some to give, and after they're all given out.

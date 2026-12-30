@@ -69,7 +69,7 @@ export function creditsText(balance, model) {
 export function creditsSentence(balance, model) {
   if (!balance) return '';
   const m = modelIn(balance, model);
-  if (m?.via === 'own_key') return `This model runs on your ${keyName(m)} key, not on your credits.`;
+  if (m?.via === 'own_key') return `${m.auto ? 'Auto' : 'This model'} runs on your ${keyName(m)} key, not on your credits.`;
   if (balance.available === false) return 'BeeDazzle AI isn’t available right now.';
   const c = balance.credits || {};
   if (!c.granted) {

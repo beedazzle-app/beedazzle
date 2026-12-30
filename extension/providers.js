@@ -15,7 +15,7 @@ export const PROVIDERS = {
   beedazzle: {
     label: 'BeeDazzle AI (your credits)',
     name: 'BeeDazzle',
-    fallbackModel: CLAUDE_DEFAULT,
+    fallbackModel: 'claude-auto',
   },
   anthropic: {
     label: 'Anthropic (Claude)',
@@ -56,8 +56,9 @@ export const PROVIDER_IDS = Object.keys(PROVIDERS);
 /** The chrome.storage.local keys apiSettings reads. */
 export const API_SETTING_KEYS = ['provider', 'apiKeys', 'models', 'apiKey', 'model', 'accountToken', 'cloudToken', 'cloudApi'];
 
-/** BeeDazzle's models until its server says which (GET /v1/ai/balance, `models`). Claude Opus 5.5 is the default (fallbackModel). */
+/** BeeDazzle's models until its server says which (GET /v1/ai/balance, `models`). Auto is the default (fallbackModel): the server picks Haiku or Sonnet for each request. */
 export const BEEDAZZLE_MODELS = [
+  { id: 'claude-auto', label: 'Auto', provider: 'anthropic', auto: true },
   ...CLAUDE_MODELS.map((m) => ({ ...m, provider: 'anthropic' })),
   { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', provider: 'openai' },
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'openai' },

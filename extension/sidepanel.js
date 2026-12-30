@@ -436,7 +436,7 @@ let checking = 0;
 
 function fillModels(provider, ids, chosen) {
   const named = provider === 'anthropic' ? CLAUDE_MODELS : provider === 'beedazzle' ? beedazzleModels(state.balance) : [];
-  const labels = Object.fromEntries(named.map((m) => [m.id, m.label]));
+  const labels = Object.fromEntries(named.map((m) => [m.id, m.auto ? `${m.label} (picks for you)` : m.label]));
   const list = ids.includes(chosen) ? ids : [chosen, ...ids];
   $('model').replaceChildren(
     ...list.map((id) => {
