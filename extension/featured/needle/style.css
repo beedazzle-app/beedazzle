@@ -1585,7 +1585,8 @@
   #bd-vinyl .v-hint:has(.v-nav) .v-tag {
     max-width: 16cqw;
   }
-  #bd-vinyl .v-hint:has(.v-nav) .v-nav > button svg {
+  /* Buttons with a word lose their picture here. A button that is only a picture keeps it. */
+  #bd-vinyl .v-hint:has(.v-nav) .v-nav > button:not([aria-label='Previous record'], [aria-label='Next record'], [aria-label='Next sleeve']) svg {
     display: none;
   }
   #bd-vinyl:has(.v-preview:not([hidden])) .v-look {

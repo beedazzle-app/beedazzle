@@ -20,6 +20,7 @@ void main(){
         position=point.xyz/vec3(5920,3010,10030)-vec3(5.45,6.8,.42);
         if(material==65||material==62)position.z+=.000246;
         normal=direction.xyz;
+        if(material==57||material==51)position+=normal*.0006;
         uv=coord;
         if(material==2||material==4||material==5||material==7)uv*=32.;
         luminous=vec4(6.*baked.rgb*baked.rgb,baked.w);

@@ -659,7 +659,7 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     if (tag === 700 + bin) return false;
     if (tag >= 2000 && (fast || reflection)) return false;
     if (tag % 2000 === 600 && reflection) return false;
-    if (tag % 2000 === 501 && (reflection || cam.eye[1] < 7.91)) return false;
+    if (tag % 2000 === 501 && (reflection || (software && cam.eye[1] < 7.91))) return false;
     if (reflection && tag === 500 && cam.eye[1] < 4.9) return false;
     if (!tag || tag === 600) return true;
     const delta = sub([0.5 * (x + x2), 0.5 * (y + y2), 0.5 * (z + z2) * (reflection ? -1 : 1)], cam.eye);
@@ -708,10 +708,13 @@ async function buildStore(display, pack, signal, book, changed, notice) {
       yaxis = [-cos(spin) * cos(angle), sin(spin) * cos(angle), sin(angle)];
     const zaxis = cross(xaxis, yaxis);
     const base = -1.576 - shifted * 0.01166;
+    // Out of the crate along its own lean: further back, it would pass through the sleeves behind it.
+    const rise = 0.369 * ease(lift, 0, 0.866),
+      clear = ease(lift, 0.319, 1);
     const cr = [
-      base + zaxis[0] * 0.158 + 0.293 * ease(lift, 0.319, 1) - 0.069 * sin(pi * lift),
+      base + zaxis[0] * 0.158 + 0.293 * clear - 0.36 * rise * (1 - clear),
       cabinetY + 0.00131 * sin(seq * 23.1) + zaxis[1] * 0.158 - 0.069 * ease(lift, 0.718, 1),
-      0.9384 + 0.158 * zaxis[2] + 0.369 * ease(lift, 0, 0.866) + 0.003 * lift * sin(clock * 1.32),
+      0.9384 + 0.158 * zaxis[2] + rise + 0.003 * lift * sin(clock * 1.32),
     ];
     if (side < 0) {
       cr[0] *= -1;
@@ -1571,7 +1574,7 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     return p;
   }
   function recordInView() {
-    return mode === 'deck' || (mode === 'walk' && camera?.axis[1] > 0.07 && camera.eye[1] > 7.48);
+    return mode === 'deck' || (mode === 'transfer' && transfer >= 0.887) || (mode === 'walk' && camera?.axis[1] > 0.07 && camera.eye[1] > 7.48);
   }
   function platter() {
     return (mode === 'walk' || external) && onPlayer ? onPlayer : disc || tex.label;

@@ -188,7 +188,7 @@ void main(){
         color*=.613;light*=.61;
         if(p.z>1.13&&p.z<1.31)light+=vec3(.216,.169,.152);
     }else if(rects[id].z>.0){
-        vec3 tex=plate(id,uv);
+        vec3 tex=plate(id,id==65?vec2(uv.x,1.-uv.y):id==62?vec2(uv.x,max(.01,.76-uv.y)):uv);
         if(id==47 && playing==1)tex=texture(discLabel,vec2(uv.x,1.-uv.y)).rgb;
         if(id==36||id==37){
             if(id==37&&signOn>.5){
