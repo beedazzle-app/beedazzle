@@ -11,7 +11,8 @@ import { isMacApp } from './mac-apps.mjs';
 // Only an exact, unmodified earlier release may be upgraded in place. A
 // matching name alone never grants permission to replace somebody's edits.
 const previousWeb = {
-  needle: ['0746684dbab001ed3d6d7d6526cdc2c827a913e08765253f9249447108ee15dd', '3ac4e2178a1fe679c8aeca8acbd6e2747a7fbb0e9c94dbf5b0a44f8244b77649', '4d8083446d008871ce6122d48498145414842111661203f5f549e7aa98d99e0a'],
+  needle: ['0746684dbab001ed3d6d7d6526cdc2c827a913e08765253f9249447108ee15dd', '3ac4e2178a1fe679c8aeca8acbd6e2747a7fbb0e9c94dbf5b0a44f8244b77649', '4d8083446d008871ce6122d48498145414842111661203f5f549e7aa98d99e0a',
+    '0b5dbe276c2d330a55d852a245db4f086ab57b9ca233878348b846a5088af362', '81dc8e17c0fd79c469e1b1fb5984a29d2532629c52788a96821fed64e6a23020'],
   orbit: previousGarden,
 };
 function previousRelease(key, saved, item) {
