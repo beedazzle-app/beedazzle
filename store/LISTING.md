@@ -32,7 +32,7 @@ over by themselves. A new extension version goes out by uploading its `--store` 
 
 ## Package
 
-Upload `dist/beedazzle-0.14.2.zip`. Name, summary, version and icons come from the manifest.
+Upload `dist/beedazzle-0.14.3.zip`. Name, summary, version and icons come from the manifest.
 The name says what BeeDazzle does ("BeeDazzle: change any website with AI") because people search the store and Google
 for that, not for "BeeDazzle"; `short_name` keeps it "BeeDazzle" where Chrome has little room.
 
@@ -66,7 +66,7 @@ PICK THE AI THAT DOES THE WORK
 - Another agent, connected through your BeeDazzle account
 
 SHARE AND INSTALL MODS
-Publish a mod to beedazzle.app/mods so others can use it, or browse what others made. Every public mod shows its full code and its history, and anyone can suggest a change to it or make their own copy. Install one in a click: BeeDazzle first shows you the code and the sites it will run on, and saves nothing until you confirm.
+Publish a mod to beedazzle.app/mods so others can use it, or browse what others made. Every public mod shows its full code and its history, and anyone can suggest a change to it or make their own copy. Install one in a click. If BeeDazzle hasn't reviewed it, you first see the sites it will run on and its code, and nothing is saved until you confirm.
 
 REAL CONTROL, FOR DEBUGGING TOO
 Your agent can list and open tabs, read a page as an outline or text, find elements, click and type with real input events, take screenshots (visible area, full page, one element, background tabs), read network requests and console errors, and send DevTools protocol commands. Ask "why does this checkout button do nothing?" and it can actually look.
@@ -126,7 +126,7 @@ BeeDazzle lets you change and operate the websites you use by asking an AI agent
 **Are you using remote code?** Yes.
 
 ```
-All of the extension's own logic is packaged; nothing remote runs in its service worker or pages (its usage analytics are plain requests from packaged code; no analytics script is loaded). Mods and one-off scripts are user scripts that the user writes or asks their own AI agent to write (Claude Code or Codex through the BeeDazzle app on their computer, an agent connected to their BeeDazzle account, or a model they call with their own API key), or that the user installs from the public mod library on beedazzle.app after the extension's own confirmation window has shown them the full code and the sites it runs on; they run only through the chrome.userScripts API (USER_SCRIPT world) on the sites the user chose. When the user's agent asks for it, DevTools protocol commands are sent through the chrome.debugger API. Both are the documented exceptions in the Manifest V3 remote code policy.
+All of the extension's own logic is packaged; nothing remote runs in its service worker or pages (its usage analytics are plain requests from packaged code; no analytics script is loaded). Mods and one-off scripts are user scripts that the user writes or asks their own AI agent to write (Claude Code or Codex through the BeeDazzle app on their computer, an agent connected to their BeeDazzle account, or a model they call with their own API key), or that the user installs from the public mod library on beedazzle.app, where every mod's full code is public: by clicking Install on the mod's page, which the extension checks was a real click, for mods that BeeDazzle made or reviewed, and for any other mod after the extension's own confirmation window has shown them the sites it runs on and its full code; they run only through the chrome.userScripts API (USER_SCRIPT world) on the sites the user chose. When the user's agent asks for it, DevTools protocol commands are sent through the chrome.debugger API. Both are the documented exceptions in the Manifest V3 remote code policy.
 ```
 
 **Data usage: what the extension collects** (tick these)

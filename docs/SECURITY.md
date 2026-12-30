@@ -68,13 +68,16 @@ recording), and both clients are a few dozen lines of packaged code.
 - BeeDazzle never force-quits an app. An app opened without its port waits until you click Restart.
 
 ## Mods from the hub in the BeeDazzle app
-- Nothing from the hub changes an app without a yes in BeeDazzle's own window. The confirm shows the mod, its author and
+- A mod is installed with one click only when the person clicked Install on beedazzle.app in the last 10 minutes, signed in
+  to the same account (the queue entry below), or Update in the app, and it is the newest version of a mod BeeDazzle made
+  or a version it approved. A change edited on this computer is asked about first, since installing replaces it.
+- Everything else needs a yes in BeeDazzle's own window. The confirm shows the mod, its author and
   version, the app it changes, every file it installs and, when it runs code, that code can read what the app shows and
-  act as the person. Updates use the same confirm with what changes; they are never installed by themselves.
+  act as the person. Updates are never installed by themselves.
 - A `beedazzle://install` link (any web page can open one, after the browser asks) only names a mod and a version. The app
   fetches the code from BeeDazzle's hub, checks it against the version's sha256 (and the link's or the queue entry's
-  sha), and installs exactly the files it showed. Links are parsed strictly; at most five mods wait at once.
-- The website's "Send to my BeeDazzle app" is a queue entry for the signed-in account, read with the computer's desktop
+  sha), and installs exactly those files. A link without the account's queue entry is always asked about. Links are parsed strictly; at most five mods wait at once.
+- The website's Install for an app mod is a queue entry for the signed-in account, read with the computer's desktop
   token. Desktop tokens can read and settle that queue, count an install and create a draft; they can't publish anything:
   "Share publicly" makes a draft that the person checks and publishes on beedazzle.app while signed in there.
 - A mod BeeDazzle takes down from the hub (`removed`) is turned off in the app the next time it checks (every 6 hours).

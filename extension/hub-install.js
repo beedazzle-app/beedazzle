@@ -1,6 +1,6 @@
-// The install window for a mod from the BeeDazzle hub (opened by hub.js). It shows what the
-// background fetched and checked: who made the mod, where it runs, a warning when it runs code, and
-// the code itself. Everything from the mod is set as text, never as HTML. Install saves exactly what
+// The install window for a mod from the BeeDazzle hub, for the ones hub.js doesn't install on the click
+// itself. It shows what the background fetched and checked: who made the mod, where it runs, a warning when
+// it runs code, and the code itself, folded away. Everything from the mod is set as text, never as HTML. Install saves exactly what
 // is shown; Cancel, Escape or closing the window installs nothing.
 import { describeAsk, describeMatch } from './match-words.js';
 
