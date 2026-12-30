@@ -18,7 +18,6 @@ uniform int playing;
 uniform vec4 colors[96];
 uniform vec4 rects[96];
 uniform float raised;
-uniform int trackNumber;
 uniform float slide;
 uniform float artReady;
 uniform float lit,signOn;
@@ -39,10 +38,6 @@ float ring(float r,float freq){
 vec3 plate(int id,vec2 point){
     vec4 uvbox=rects[id];
     return texture(plates,uvbox.xy+vec2(point.x,1.-point.y)*uvbox.zw).rgb;
-}
-vec3 albumPreview(int id,vec2 c){
-    vec2 anchor=vec2(float(id%32),float(id/32));
-    return texture(press,(anchor+vec2(c.x,1.-c.y)*.976+.012)/vec2(32.,25.)).rgb;
 }
 vec3 skyWash(vec3 p){
     return vec3(.026,.04,.123)*smoothstep(6.,14.,p.y);
@@ -206,7 +201,8 @@ void main(){
         light+=vec3(.134,.111,.07);shine=vec3(.036,.046,.017)*fr;
     }else if(id==91||id==92||id==93){
         vec3 large=texture(artwork,vec2(uv.x,1.-uv.y)).rgb;
-        vec3 cover=mix(albumPreview(trackNumber,uv),large,artReady);
+        // A record whose cover hasn't arrived is plain card.
+        vec3 cover=mix(vec3(.26,.235,.21),large,artReady);
         if(id==92)cover=vec3(.676,.521,.381);
         if(id==93)cover*=.68;
         vec3 tex=srgb(cover);

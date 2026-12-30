@@ -30,7 +30,78 @@ function roomStep(t, lo = 0, hi = 1) {
 }
 const binY = (b) => [-2.23, 0.991, 4.806, 8.6][Math.floor((b % 32) / 8)] + ((b % 8) - 3.5) * 0.357;
 const binSide = (b) => (b < 32 ? 1 : -1);
-async function buildStore(display, pack, signal, book, changed, notice) {
+function blank(w, h) {
+  const can = document.createElement('canvas');
+  can.width = w;
+  can.height = h;
+  return can;
+}
+// Use only Spotify's own image scheme/CDN and keep the original row's URL as fallback.
+// A desktop playlist thumbnail has 64 pixels, which is too small to fill a sleeve.
+function largeArt(src, size) {
+  if (
+    !/^(?:spotify:image:|https:\/\/i\.scdn\.co\/image\/)ab67616d0000(?:4851|1e02|b273)[a-f0-9]{24}$/i.test(src)
+  )
+    return src;
+  return src.replace(/ab67616d0000[a-f0-9]{4}/i, 'ab67616d0000' + (size === 640 ? 'b273' : '1e02'));
+}
+async function photo(src) {
+  const img = new Image();
+  img.decoding = 'async';
+  if (src.startsWith('https://')) img.crossOrigin = 'anonymous';
+  img.src = src;
+  await img.decode();
+  return img;
+}
+// One sheet of 32 by 25 sleeves dresses the shelves and crates. It starts as plain card
+// and fills with the covers of this list, at most twelve copies of each. Loading starts
+// when the room is opened, while the 3D set is still on its way.
+function shelfCovers(signal) {
+  const covers = new Map();
+  let jobs = 0,
+    timer = 0;
+  return {
+    show() {},
+    load(book) {
+      for (const { artwork } of book.rows.values()) {
+        if (jobs > 7 || covers.size > 199 || signal.aborted) return;
+        if (!artwork || covers.has(artwork)) continue;
+        covers.set(artwork, null);
+        jobs++;
+        photo(largeArt(artwork, 300))
+          .catch(() => photo(artwork))
+          .then((img) => createImageBitmap(img, { resizeWidth: 96, resizeHeight: 96, resizeQuality: 'high' }))
+          .then((img) => {
+            covers.set(artwork, img);
+            timer ||= setTimeout(() => {
+              timer = 0;
+              if (!signal.aborted) this.show();
+            }, 400);
+          })
+          .catch(() => {})
+          .finally(() => {
+            jobs--;
+            this.load(book);
+          });
+      }
+    },
+    sheet() {
+      const can = blank(3072, 2400),
+        art = [...covers.values()].filter(Boolean),
+        c = can.getContext('2d', { alpha: false });
+      // A full-period sequence visits every cell once and scatters the copies.
+      for (let i = 0, cell = 0; i < 800; i++, cell = (cell * 221 + 417) % 800) {
+        const x = (cell % 32) * 96,
+          y = (cell >> 5) * 96;
+        c.fillStyle = 'hsl(28 13% ' + (17 + (i % 7) * 3) + '%)';
+        c.fillRect(x, y, 95, 95);
+        if (i < art.length * 12) c.drawImage(art[i % art.length], x, y);
+      }
+      return can;
+    },
+  };
+}
+async function buildStore(display, pack, signal, book, changed, notice, covers) {
   const { config, files } = readSet(pack);
   pack = null;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -116,16 +187,22 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     gl.activeTexture(gl.TEXTURE0 + index);
     gl.bindTexture(gl.TEXTURE_2D, t);
   }
+  function smooth(wrap) {
+    for (const [name, value] of [
+      [gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR],
+      [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, wrap],
+      [gl.TEXTURE_WRAP_T, wrap],
+    ])
+      gl.texParameteri(gl.TEXTURE_2D, name, value);
+  }
   function imageTexture(img, repeat = false, lod = 4) {
     const t = gl.createTexture();
     bindTexture(9, t);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
+    smooth(repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE);
     if (anisotropy && !software)
       gl.texParameterf(
         gl.TEXTURE_2D,
@@ -136,9 +213,7 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     return t;
   }
   function catalogueTag(j) {
-    const can = document.createElement('canvas');
-    can.width = 640;
-    can.height = 214;
+    const can = blank(640, 214);
     const ctx = can.getContext('2d', { alpha: false });
     const rect = (x, y, w, h) => ctx.fillRect(x, y, w, h);
     ctx.fillStyle = '#fdf6e8';
@@ -180,14 +255,34 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     ctx.fillText(split(book.get(j).duration) + '     ·     33⅓', 614, 175);
     return imageTexture(can, false, 4);
   }
+  // The signs in the set say Liked Songs. Any other list gets its own name.
+  function signs(img) {
+    if (likedSongs()) return img;
+    const can = blank(img.width, img.height),
+      k = img.width / 1000,
+      c = can.getContext('2d', { alpha: false });
+    c.drawImage(img, 0, 0);
+    c.scale(k, k);
+    const plate = (ground, ink, x, y, w, h, font, text) => {
+      c.fillStyle = ground;
+      c.fillRect(x, y, w, h);
+      c.fillStyle = ink;
+      c.font = font + 'px ' + labelFont;
+      c.textBaseline = 'middle';
+      c.fillText(text, x + w * 0.027, y + h / 2, w * 0.95);
+    };
+    plate('#100e0b', '#fdf6e8', 10, 10, 750, 165, 'bold 72', book.name);
+    for (let i = 0; i < 8; i++)
+      plate('#f8eeda', '#211e1c', i * 124.6 + 5, 389, 112, 14, '600 8', book.name.toUpperCase());
+    return can;
+  }
   const tex = {},
     cache = new Map(),
     stampColor = ['#e5ab77', '#edc692', '#d4b683', '#cea16e', '#e2ad81'];
   const mainTitle = (t) => t.title.split(/ \(feat\.| - Remaster/i)[0];
   function vinylLabel(j, t = book.get(j)) {
     if (!t) return tex.label;
-    const can = document.createElement('canvas');
-    can.width = can.height = 768;
+    const can = blank(768, 768);
     const c = can.getContext('2d', { alpha: false });
     c.fillStyle = stampColor[j % 5];
     c.fillRect(0, 0, 768, 768);
@@ -233,31 +328,20 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     );
     return imageTexture(can, false, 6);
   }
+  function dress() {
+    const old = tex.press;
+    tex.press = imageTexture(covers.sheet(), false, 8);
+    if (old) gl.deleteTexture(old);
+    bindTexture(0, tex.press);
+    invalidate();
+  }
   let stamp = 0;
   function releaseSlot(q) {
     if (q.tex) gl.deleteTexture(q.tex);
     if (q.tag) gl.deleteTexture(q.tag);
   }
-  // Use only Spotify's own image scheme/CDN and keep the original row's URL as fallback.
-  // A desktop playlist thumbnail has 64 pixels, which is too small to fill a sleeve.
-  function largeArt(src, size) {
-    if (
-      !/^(?:spotify:image:|https:\/\/i\.scdn\.co\/image\/)ab67616d0000(?:4851|1e02|b273)[a-f0-9]{24}$/i.test(src)
-    )
-      return src;
-    return src.replace(/ab67616d0000[a-f0-9]{4}/i, 'ab67616d0000' + (size === 640 ? 'b273' : '1e02'));
-  }
-  async function photo(src) {
-    const img = new Image();
-    img.decoding = 'async';
-    if (src.startsWith('https://')) img.crossOrigin = 'anonymous';
-    img.src = src;
-    await img.decode();
-    return img;
-  }
   function handLabel(t) {
-    const img = document.createElement('canvas');
-    img.width = img.height = 512;
+    const img = blank(512, 512);
     const ctx = img.getContext('2d'),
       g = ctx.createLinearGradient(0, 0, 512, 512);
     g.addColorStop(0, '#505850');
@@ -416,10 +500,7 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     else {
       bindTexture(9, texture);
       gl.texStorage2D(gl.TEXTURE_2D, 1 + Math.floor(Math.log2(max(w, h))), gl.RGBA8, w, h);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      smooth(gl.CLAMP_TO_EDGE);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     }
     if (depth) attach(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24);
@@ -689,7 +770,6 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     const j = indexOf(seq);
     const q = cache.get(j);
     const high = q && q.tex;
-    gl.uniform1i(u.trackNumber, j % 770);
     gl.uniform1f(u.artReady, high ? 1 : 0);
     gl.uniform1f(u.raised, lift);
     bindTexture(7, high ? q.tex : tex.press);
@@ -806,6 +886,7 @@ async function buildStore(display, pack, signal, book, changed, notice) {
       seen.add(t.release);
       wallPool.push(index);
     }
+    covers.load(book);
     hang();
   }
   function hang() {
@@ -1817,11 +1898,14 @@ async function buildStore(display, pack, signal, book, changed, notice) {
     stage = pipeline(roomShaders[0], roomShaders[1]);
     post = pipeline(flat, roomShaders[2]);
     roomVAO = await geoLoader();
-    for (const name of ['press', 'plates', 'walnut', 'smoke', 'stone', 'sky', 'label']) {
+    for (const name of ['plates', 'walnut', 'smoke', 'stone', 'sky', 'label']) {
       const img = await bitmap(name);
-      tex[name] = imageTexture(img, ['walnut', 'smoke', 'stone'].includes(name), name === 'press' ? 8 : 4);
+      tex[name] = imageTexture(name === 'plates' ? signs(img) : img, ['walnut', 'smoke', 'stone'].includes(name));
       img.close();
     }
+    // The set also holds a sheet of drawn sleeves. The shop shows real covers instead,
+    // starting with those that came while the set was loading.
+    (covers.show = dress)();
     gl.useProgram(stage.p);
     const u = stage.u;
     gl.uniform4fv(u.colors, new Float32Array(config.palette.flat()));

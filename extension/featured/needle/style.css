@@ -705,6 +705,8 @@
   width: clamp(40px, 5.1cqw, 59px);
   box-shadow: 0 3px 12px #0005;
   border-radius: 5px;
+  aspect-ratio: 1;
+  object-fit: cover;
 }
 #bd-vinyl .v-icon {
   background: linear-gradient(135deg, #4519ea, #cce2f2);

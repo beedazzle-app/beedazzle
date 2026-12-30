@@ -20,25 +20,11 @@ function button(label, icon, click, show = false) {
   const e = node('button');
   e.type = 'button';
   e.title = label;
-  e.setAttribute('aria-label', label);
+  e.ariaLabel = label;
   if (icon) {
-    const ns = 'http://www.w3.org/2000/svg',
-      s = document.createElementNS(ns, 'svg'),
-      p = document.createElementNS(ns, 'path');
-    for (const [k, v] of Object.entries({
-      viewBox: '0 0 24 24',
-      width: 17,
-      height: 17,
-      fill: 'none',
-      stroke: 'currentColor',
-      'stroke-linecap': 'round',
-      'stroke-linejoin': 'round',
-      'stroke-width': 1.8,
-      'aria-hidden': true,
-    }))
-      s.setAttribute(k, v);
-    p.setAttribute('d', icons[icon]);
-    s.append(p);
+    const s = glyph(icon, 17);
+    s.firstChild.setAttribute('stroke-width', 1.8);
+    s.ariaHidden = 'true';
     e.append(s);
   }
   if (!icon || show) e.append(label);
@@ -424,16 +410,14 @@ function standardRoom() {
   if (!records.length) return;
   const root = node('section');
   root.id = 'bd-crates';
-  root.setAttribute('aria-label', 'Record room');
+  root.ariaLabel = 'Record room';
   const controller = new AbortController(),
     { signal } = controller;
   const hall = node('div', 'hall');
   hall.tabIndex = 0;
   hall.setAttribute('role', 'group');
-  hall.setAttribute(
-    'aria-label',
-    'Record room. Use WASD or the arrow keys to move. Drag to look around. Escape to return.',
-  );
+  hall.ariaLabel =
+    'Record room. Use WASD or the arrow keys to move. Drag to look around. Escape to return.';
   const stage = node('div', 'stage'),
     scene = node('div', 'room');
   stage.append(scene);
@@ -445,7 +429,7 @@ function standardRoom() {
   const aside = node('aside'),
     jacket = node('div', 'jacket'),
     meta = node('div', 'sleeve');
-  meta.setAttribute('aria-live', 'polite');
+  meta.ariaLive = 'polite';
   const controls = node('div', 'controls'),
     play = button('Play', null, playCurrent);
   play.className = 'play';
@@ -459,7 +443,7 @@ function standardRoom() {
     more = button('Next crate', null, nextCrate);
   library.append(amount, more);
   const list = node('div', 'list');
-  list.setAttribute('aria-label', 'Tracks in this crate');
+  list.ariaLabel = 'Tracks in this crate';
   const note = node('p');
   note.setAttribute('role', 'status');
   note.hidden = true;
@@ -541,7 +525,7 @@ function populate() {
     e.hidden = i >= records.length;
     e.dataset.number = index;
     e.title = track.title + ' · ' + track.artist;
-    e.setAttribute('aria-label', e.title);
+    e.ariaLabel = e.title;
     e.replaceChildren(track.artwork ? image(track.artwork) : node('span', '', track.title));
   }
   choose(0, false);
@@ -553,8 +537,8 @@ function choose(num, animate = true) {
   const track = records[i];
   current.index = i;
   note.hidden = true;
-  for (const c of covers) c.setAttribute('aria-pressed', String(+c.dataset.number === i));
-  Array.from(list.children).forEach((item, k) => item.setAttribute('aria-current', String(i === k)));
+  for (const c of covers) c.ariaPressed = +c.dataset.number === i;
+  Array.from(list.children).forEach((item, k) => item.ariaCurrent = i === k);
   const selected = list.children[i];
   if (selected) selected.scrollIntoView({ block: 'nearest' });
   meta.replaceChildren(node('h2', '', track.title), node('p', '', track.artist));
@@ -585,7 +569,7 @@ function updateControls() {
   const display = !button ? 'Not in view' : /^pause\b/i.test(label) ? 'Pause' : 'Play';
   if (play.textContent !== display) play.textContent = display;
   if (play.disabled !== !button) play.disabled = !button;
-  play.setAttribute('aria-label', label || display);
+  play.ariaLabel = label || display;
 }
 function playCurrent() {
   if (!current) return;
@@ -664,10 +648,30 @@ function dateAdded(text) {
   if (/^yesterday/i.test(text)) return Date.now() - 86400000;
   return Date.parse(text) || 0;
 }
+const likedSongs = () => /\/collection(\/tracks)?\/?$/.test(location.pathname);
+// The list's own picture. Spotify shows it as a square, as a wide banner or only as a background.
+function listCover() {
+  const own = (src) => /^(https:\/\/[a-z0-9.-]+\.(scdn\.co|spotifycdn\.com)\/|spotify:(image|mosaic):)/i.test(src) && src;
+  const row = document.querySelector(rowSelector);
+  const above = [...document.querySelectorAll(surface + ' *')].filter(
+    (e) => !row || (e.compareDocumentPosition(row) & 4 && !e.contains(row)),
+  );
+  // Smaller pictures are the maker's face.
+  for (const e of above)
+    if (e.tagName === 'IMG' && e.clientWidth > 99 && own(e.currentSrc || e.src)) return e.currentSrc || e.src;
+  if (likedSongs()) return;
+  for (const e of above) {
+    const src = e.clientWidth > 199 && /url\("(.+?)"/.exec(getComputedStyle(e).backgroundImage)?.[1];
+    if (src && own(src)) return src;
+  }
+  const meta = (name) => document.querySelector('meta[property="og:' + name + '"]')?.content || '';
+  // Spotify can leave the previous page's tags behind.
+  return meta('url').endsWith(location.pathname.split('/').pop()) && own(meta('image'));
+}
 function recordBook(firstSet, scroll, signal) {
   const native = new Map(),
     grid = firstSet[0].row.closest('[data-testid="track-list"],[role=grid]');
-  const name = grid?.getAttribute('aria-label') || document.querySelector('main h1')?.innerText || 'Liked Songs';
+  const name = grid?.getAttribute('aria-label') || document.querySelector('main h1')?.innerText || (likedSongs() ? 'Liked Songs' : 'This list');
   const count = Number(grid?.getAttribute('aria-rowcount'));
   const offset = count > 0 && firstSet[0].row.closest('[aria-rowindex]') ? 2 : 0;
   const total = Math.max(firstSet.length, count - 1 || 0);
@@ -916,24 +920,24 @@ async function launchStudio(start, local) {
   const listen = (target, name, fn, opts = {}) => target.addEventListener(name, fn, { ...opts, signal });
   const root = node('section');
   root.id = 'bd-vinyl';
-  root.setAttribute('aria-label', 'Record room');
+  root.ariaLabel = 'Record room';
   const hall = node('div', 'v-room'),
     canvas = node('canvas'),
     rail = node('nav', 'v-rail'),
     side = node('aside', 'v-side');
   hall.tabIndex = 0;
   hall.setAttribute('role', 'group');
-  hall.setAttribute(
-    'aria-label',
-    '3D record shop. Walk with WASD or click the floor. V toggles free look. Esc releases the cursor. Click a bin to browse. L returns to List.',
-  );
-  canvas.setAttribute('aria-label', 'Record shop');
+  hall.ariaLabel =
+    '3D record shop. Walk with WASD or click the floor. V toggles free look. Esc releases the cursor. Click a bin to browse. L returns to List.';
+  canvas.ariaLabel = 'Record shop';
   canvas.tabIndex = -1;
-  rail.setAttribute('aria-label', 'Your Library');
-  side.setAttribute('aria-label', 'Music library');
+  rail.ariaLabel = 'Your Library';
+  side.ariaLabel = 'Music library';
   const scroller = scrollerFor(start[0].row),
     scrollTop = scroller?.scrollTop;
   let book = recordBook(start, scroller, signal);
+  const covers = shelfCovers(signal);
+  covers.load(book);
   let engine,
     mode = 'walk',
     idx = book.first,
@@ -969,15 +973,15 @@ async function launchStudio(start, local) {
     return x;
   };
   const overlay = node('div', 'v-title'),
-    art = document.querySelector(surface + ' [data-testid="playlist-image"] img');
-  const mini = art ? image(art.currentSrc || art.src) : node('span', 'v-icon', '♥');
+    art = listCover();
+  const mini = art ? image(art) : likedSongs() ? node('span', 'v-icon', '♥') : glyph('vinyl', 36);
   const title = node('strong', '', book.name),
     count = node('span', '', book.total.toLocaleString() + ' songs');
   const offer = node('div', 'v-hint'),
     notice = node('div', 'v-notice'),
     flag = box('preview');
   notice.setAttribute('role', 'status');
-  flag.setAttribute('aria-label', 'Record preview');
+  flag.ariaLabel = 'Record preview';
   function tell(s) {
     clearTimeout(lastNotice);
     notice.textContent = s;
@@ -997,7 +1001,7 @@ async function launchStudio(start, local) {
     three = pill('3D', 'cube', action(homeView));
   list.title = 'List • Leave 3D (L)';
   three.title = '3D • Reset view (R)';
-  three.setAttribute('aria-pressed', 'true');
+  three.ariaPressed = 'true';
   overlay.append(box('switch', [list, three]), mini, box('pair', [title, count]));
   const full = pill(
     'Expand view',
@@ -1025,7 +1029,7 @@ async function launchStudio(start, local) {
   const tools = box('tools', [reopen, adjust, full, leave]);
   const prefs = box('prefs');
   prefs.hidden = true;
-  prefs.setAttribute('aria-label', 'Camera controls');
+  prefs.ariaLabel = 'Camera controls';
   const range = node('input');
   range.type = 'range';
   range.min = 35;
@@ -1231,7 +1235,7 @@ async function launchStudio(start, local) {
       return b;
     }
     b.dataset.pos = j;
-    if (j === idx && mode !== 'walk') b.setAttribute('aria-current', 'true');
+    if (j === idx && mode !== 'walk') b.ariaCurrent = 'true';
     if (matches(info, t)) b.classList.add('v-playing');
     b.onclick = action(() => {
       if (album) {
@@ -1860,7 +1864,7 @@ async function launchStudio(start, local) {
       const note = pill('Free look', 'mouse', toggleLooking, '');
       note.className = 'v-freelook';
       note.append(node('span', '', free ? 'Cursor' : 'Free look'), node('kbd', '', free ? 'Esc' : 'V'));
-      note.setAttribute('aria-pressed', String(free));
+      note.ariaPressed = free;
       note.setAttribute('aria-keyshortcuts', 'V');
       note.title = free ? 'Release cursor (Esc or V)' : 'Look around without holding the mouse (V)';
       const commands = box('walkbuttons', [
@@ -2218,7 +2222,7 @@ async function launchStudio(start, local) {
     if (signal.aborted) return;
     if (!pack || typeof pack !== 'string') pack = await portableRoom();
     if (signal.aborted) return;
-    engine = await buildStore(canvas, pack, signal, book, changed, tell);
+    engine = await buildStore(canvas, pack, signal, book, changed, tell, covers);
     pack = null;
     if (signal.aborted) return;
     stageReady = true;
@@ -2255,7 +2259,7 @@ function mountTransport(root, signal, playSelected, isCurrent) {
   const icon = (path, solid) => {
     const g = glyph('point', 17),
       p = g.firstChild;
-    g.setAttribute('aria-hidden', 'true');
+    g.ariaHidden = 'true';
     p.setAttribute('d', path);
     if (solid) {
       p.setAttribute('fill', 'currentColor');
