@@ -6,6 +6,7 @@ import { AI_GUIDE, AI_SCHEMA, cleanAi } from './ai-jobs.mjs';
 
 export const MODELS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
   { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
 ];
@@ -114,7 +115,8 @@ function requestParams(model, messages, fallbacks = true) {
     model,
     max_tokens: 32000,
     thinking: { type: 'adaptive' },
-    output_config: { effort: 'medium' },
+    // Haiku writes better changes when it thinks longer, and still costs very little.
+    output_config: { effort: model === 'claude-haiku-5-5' ? 'high' : 'medium' },
     cache_control: { type: 'ephemeral' },
     system: SYSTEM_PROMPT,
     tools: TOOLS,

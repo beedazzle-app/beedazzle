@@ -552,7 +552,7 @@ function cloudModels() {
   const bee = ai.models.beedazzle || PROVIDERS.beedazzle.fallbackModel;
   const out = balance?.available === false;
   const groups = [group('BeeDazzle AI', ai.token ? creditsText(balance, '') : 'Sign in to use', beedazzleModels(balance).map((m) => ({
-    key: `bee:${m.id}`, label: m.label, note: m.via === 'own_key' ? 'Your own key' : '', on: beeAI() && m.id === bee, off: out && m.via !== 'own_key', pick: () => useCloud('beedazzle', m.id),
+    key: `bee:${m.id}`, label: m.label, note: m.via === 'own_key' ? 'Your own key' : m.auto ? 'Picks for you' : '', on: beeAI() && m.id === bee, off: out && m.via !== 'own_key', pick: () => useCloud('beedazzle', m.id),
   })))];
   const keys = Object.keys(PROVIDERS).filter((p) => p !== 'beedazzle' && ai.keys[p]);
   if (keys.length) {
