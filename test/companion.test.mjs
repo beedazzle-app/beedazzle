@@ -13,7 +13,8 @@ import { launchSpec, runAgent, subscriptionEnvironment, subscriptionLogin } from
 import { reconstructionPreset } from '../desktop/presets.mjs';
 import { resolveChoice, preferredModel, modelCatalog, AGENTS } from '../desktop/models.mjs';
 import { subscriptionPlan } from '../desktop/agents.mjs';
-import { STORE_EXTENSION, portFrom } from '../desktop/core.mjs';
+import { STORE_EXTENSION, portFrom, signed, RequestSigns } from '../desktop/core.mjs';
+import { randomBytes } from 'node:crypto';
 
 test('pairing needs approval, binds an extension, expires, and consumes the secret once', () => {
   let now = 0, shown; const p = new Pairing(x => shown = x, () => now);
@@ -401,6 +402,24 @@ process.stdin.on('end', () => { fs.appendFileSync(process.env.FAKE_AGENT_LOG, JS
     const shared = messages.length;
     assert.equal((await ext('/ext/account', { token: 'bd_desktop_' + 'B'.repeat(24) })).token, appAccount);
     assert.equal(messages.slice(shared).find((m) => m.type === 'host' && m.name === 'account-share').input.token, 'bd_desktop_' + 'B'.repeat(24));
+    // The extension signs its requests instead of sending the token, and the app signs its answers over the
+    // request's nonce. Each request counts once.
+    const paired = token, askSigned = async (route, body, change = {}) => {
+      const method = body === undefined ? 'GET' : 'POST', text = body === undefined ? '' : JSON.stringify(body), nonce = change.nonce || randomBytes(16).toString('hex'), time = String(change.time ?? Date.now());
+      const response = await fetch(`http://127.0.0.1:${port}${route}`, { method, headers: { 'content-type': 'application/json', 'x-beedazzle': '1', 'x-beedazzle-extension': extension, 'x-beedazzle-nonce': nonce, 'x-beedazzle-time': time,
+        authorization: `BeeDazzle ${signed(change.token || paired, ['request', method, route, nonce, time, text])}` }, body: body === undefined ? undefined : change.body || text });
+      const answer = await response.text();
+      return { status: response.status, proved: response.headers.get('x-beedazzle-proof') === signed(paired, ['answer', nonce, String(response.status), answer]) };
+    };
+    const once = randomBytes(16).toString('hex');
+    assert.deepEqual(await askSigned('/ext/poll', undefined, { nonce: once }), { status: 200, proved: true });
+    assert.deepEqual(await askSigned('/ext/account', { token: null }), { status: 200, proved: true });
+    assert.deepEqual(await askSigned('/ext/agent', { name: 'nobody' }), { status: 400, proved: true }, 'a refusal is signed too');
+    assert.deepEqual(await askSigned('/ext/poll', undefined, { nonce: once }), { status: 401, proved: false }, 'a copy of a request');
+    assert.deepEqual(await askSigned('/ext/account', { token: null }, { body: '{"token":"x"}' }), { status: 401, proved: false }, 'a changed body');
+    assert.deepEqual(await askSigned('/ext/poll', undefined, { time: Date.now() - 120000 }), { status: 401, proved: false }, 'an old request');
+    assert.deepEqual(await askSigned('/ext/poll', undefined, { token: 'f'.repeat(64) }), { status: 401, proved: false });
+    for (const body of ['null', '5', '"x"']) assert.equal((await fetch(`http://127.0.0.1:${port}/ext/chat`, { method: 'POST', headers: { 'x-beedazzle-extension': extension, authorization: `Bearer ${paired}` }, body })).status, 400);
     token = 'wrong'; assert.equal((await ext('/ext/account', {})).status, 401); token = null;
 
     // The extension from the Chrome Web Store pairs without a code: Chrome's Origin header says which it is.
@@ -416,4 +435,16 @@ process.stdin.on('end', () => { fs.appendFileSync(process.env.FAKE_AGENT_LOG, JS
     await stop();
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('a signed request is forgotten once it can’t be used again', () => {
+  let now = 1_000_000;
+  const signs = new RequestSigns(() => now), token = 'a'.repeat(64);
+  const ask = (nonce, time = now) => signs.check(token, { method: 'GET', path: '/ext/poll', body: '', headers: { 'x-beedazzle-nonce': nonce, 'x-beedazzle-time': String(time), authorization: `BeeDazzle ${signed(token, ['request', 'GET', '/ext/poll', nonce, String(time), ''])}` } });
+  const first = '1'.repeat(32), at = now;
+  assert.equal(ask(first), true); assert.equal(ask(first), false);
+  now += 59_000; assert.equal(ask(first, at), false);
+  now += 200_000; assert.equal(ask(first, at), false, 'too old by now'); assert.equal(ask('2'.repeat(32)), true);
+  assert.equal(signs.seen.size, 1);
+  assert.equal(signs.check(undefined, { method: 'GET', path: '/', body: '', headers: {} }), false);
 });

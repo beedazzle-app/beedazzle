@@ -3,7 +3,7 @@
 // through BeeDazzle Cloud (a WebSocket to api.beedazzle.app, the default) or the local MCP
 // bridge (development). It runs here so it keeps working with the panel closed.
 import { registerAll, editLog, getMods, userScriptsOn, siteOf, startRun, chatFor } from './shared.js';
-import { activeTab, editable, execTool, browserTool, describeTool, describeResult, modSummary, modsFor, readPage } from './actions.js';
+import { activeTab, editable, execTool, pinnedTool, quoted, browserTool, describeTool, describeResult, modSummary, modsFor, readPage } from './actions.js';
 import { PROVIDERS, API_SETTING_KEYS, apiSettings, runChat, providerErrorText, errorAction } from './providers.js';
 import { loadBalance } from './credits.js';
 import Anthropic from './lib/anthropic.mjs';
@@ -14,6 +14,7 @@ import { askAi, forgetGone, isAsk, resumeAi } from './change-ai.js';
 import { syncChanges, syncIfStale, syncSoon } from './sync.js';
 import { isPackaged } from './featured-mods.js';
 import { isRecordRoomRequest, readRecordRoom } from './featured/needle/asset.js';
+import { MENU_MESSAGES, fromMenu, fromOwnPage, menuOpened, startPages } from './pages.js';
 
 const VERSION = chrome.runtime.getManifest().version;
 const LOCAL_BRIDGE = 'http://127.0.0.1:8799';
@@ -97,13 +98,13 @@ async function runCommand(name, input) {
 
 // Runs one call, logs it for the panel, and returns { content, isError, image, meta }. `chat`: the chat of
 // an API mode request, which may not be the last one started.
-async function handleCall(id, name, input = {}, chat) {
+async function handleCall(id, name, input = {}, chat, run = runCommand) {
   if (name === 'reply') return runCommand(name, input);
   await editLog((log) => log.push({ id, type: 'tool', text: describeTool(name, input), state: 'working' }), chat);
   let outcome;
   try {
     outcome = await Promise.race([
-      runCommand(name, input),
+      run(name, input),
       new Promise((_, reject) => setTimeout(() => reject(new Error('it took longer than 40 seconds in the browser')), 40000)),
     ]);
   } catch (e) {
@@ -492,7 +493,7 @@ async function apiTurn(text, tab, chat, { provider, key, model, api, from, signa
   // Each request is one turn of its own: what was asked and answered before goes along, whoever answered.
   const { chats = [] } = await chrome.storage.local.get('chats');
   const before = earlier(chats.find((c) => c.id === chat)?.log || []);
-  const messages = [{ role: 'user', content: `${page}${before.length ? `\n\n<earlier_in_this_chat>\n${before.map((p) => JSON.stringify(p)).join('\n')}\n</earlier_in_this_chat>` : ''}\n\n<saved_mods_for_this_page>\n${mods.map((m) => JSON.stringify(m)).join('\n') || 'none'}\n</saved_mods_for_this_page>\n\n<request>\n${text}\n</request>` }];
+  const messages = [{ role: 'user', content: `${page}${before.length ? `\n\n<earlier_in_this_chat>\n${before.map((p) => quoted(JSON.stringify(p))).join('\n')}\n</earlier_in_this_chat>` : ''}\n\n<saved_mods_for_this_page>\n${mods.map((m) => quoted(JSON.stringify(m))).join('\n') || 'none'}\n</saved_mods_for_this_page>\n\n<request>\n${text}\n</request>` }];
   let reply = '';
   await runChat({
     provider,
@@ -502,7 +503,7 @@ async function apiTurn(text, tab, chat, { provider, key, model, api, from, signa
     api,
     messages,
     signal,
-    execTool: (name, input) => handleCall(`api-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, { ...input, tab_id: tab.id }, chat),
+    execTool: (name, input) => handleCall(`api-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, input, chat, (n, i) => pinnedTool(n, i, tab)),
     onEvent: (ev) => {
       if (ev.type === 'text') reply += ev.delta;
       if (ev.type === 'tool') reply = '';
@@ -520,6 +521,7 @@ chrome.commands.onCommand.addListener(async (command) => {
   const tab = await activeTab('focused');
   if (!editable(tab)) return;
   try {
+    await menuOpened(tab);
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['palette.js'] });
   } catch (e) {
     console.warn('BeeDazzle: could not open the menu here', e?.message);
@@ -527,7 +529,21 @@ chrome.commands.onCommand.addListener(async (command) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  const tabFor = async () => (msg.tabId != null ? chrome.tabs.get(msg.tabId) : sender.tab ? sender.tab : activeTab('focused'));
+  if (fromOwnPage(sender)) return onRequest(msg, sender, reply, false);
+  // From a web page only the menu may ask, where the person opened it (pages.js).
+  if (!MENU_MESSAGES.has(msg?.type)) return false;
+  // At once: Chrome opens the panel only while the click that asked for it counts.
+  if (msg.type === 'beedazzle-open-panel') return sender?.tab ? onRequest(msg, sender, reply, true) : false;
+  fromMenu(sender).then((ok) => {
+    if (!ok) reply({ ok: false, error: 'Open the BeeDazzle menu again.' });
+    else if (!onRequest(msg, sender, reply, true)) reply();
+  }, () => reply({ ok: false }));
+  return true;
+});
+
+// `menu`: from the keybind menu, which speaks for its own tab only.
+function onRequest(msg, sender, reply, menu) {
+  const tabFor = async () => (menu ? sender.tab : msg.tabId != null ? chrome.tabs.get(msg.tabId) : activeTab('focused'));
   const answer = (p) => {
     p.then((v) => reply(v ?? { ok: true }), (e) => reply({ ok: false, error: String(e?.message || e) }));
     return true;
@@ -547,7 +563,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     case 'beedazzle-account-signout':
       return answer(accountSignOut());
     case 'beedazzle-chat':
-      return answer(tabFor().then((tab) => sendChat(String(msg.text ?? '').slice(0, 8000), tab, msg.interrupt === true, sender.tab ? 'palette' : msg.from === 'advanced settings' ? msg.from : 'panel')).catch((e) => {
+      return answer(tabFor().then((tab) => sendChat(String(msg.text ?? '').slice(0, 8000), tab, msg.interrupt === true, menu ? 'palette' : msg.from === 'advanced settings' ? msg.from : 'panel')).catch((e) => {
         track('error', { type: 'request', message: e?.message || String(e) });
         throw e;
       }));
@@ -555,7 +571,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       apiRuns.get(msg.chat)?.stop.abort();
       return false;
     case 'beedazzle-track':
-      if (sender.id === chrome.runtime.id && /^[a-z][a-z_]{2,40}$/.test(msg.event ?? '')) track(msg.event, msg.props);
+      if (/^[a-z][a-z_]{2,40}$/.test(msg.event ?? '')) track(msg.event, msg.props);
       return false;
     case 'beedazzle-palette-state':
       return answer((async () => {
@@ -564,7 +580,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         return { mode: s.mode, status, mods: (await modsFor(tab)).map((m) => ({ id: m.id, name: m.name, description: m.description ?? '', enabled: m.enabled !== false })) };
       })());
     case 'beedazzle-toggle-mod':
-      return answer(tabFor().then((tab) => browserTool('toggle_mod', { id: msg.id, enabled: !!msg.enabled }).then(() => ({ ok: true, tab: tab.id }))));
+      return answer(tabFor().then(async (tab) => {
+        if (menu && !(await modsFor(tab)).some((m) => m.id === msg.id)) throw new Error('This change isn’t on this site any more.');
+        await browserTool('toggle_mod', { id: msg.id, enabled: !!msg.enabled });
+        return { ok: true, tab: tab.id };
+      }));
     case 'beedazzle-open-app':
       // `start`: only start it (to pair); otherwise also wait for it to connect.
       return answer(msg.start ? startApp() : openApp());
@@ -572,7 +592,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       return answer(tabFor().then((tab) => chrome.sidePanel.open({ windowId: tab.windowId })));
   }
   return false;
-});
+}
 
 // Send one fixed, data-only 3D asset to the opt-in Spotify user script.
 // An extension-relative URL never comes from a request or website.
@@ -604,7 +624,7 @@ chrome.runtime.onUserScriptMessage?.addListener((msg, sender, reply) => {
 async function recordError(msg, sender) {
   const mod = (await getMods())[msg.mod];
   const { pageErrors = [] } = await chrome.storage.session.get('pageErrors');
-  pageErrors.push({ modName: mod?.name ?? msg.mod, url: msg.url ?? sender.url, message: String(msg.message).slice(0, 1000) });
+  pageErrors.push({ modName: mod?.name ?? String(msg.mod).slice(0, 80), url: String(msg.url ?? sender.url ?? '').slice(0, 1000), message: String(msg.message).slice(0, 1000) });
   await chrome.storage.session.set({ pageErrors: pageErrors.slice(-20) });
 }
 
@@ -690,5 +710,7 @@ chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
 // The mod hub (hub.js): installs asked for by beedazzle.app, update checks, "Share publicly". Started
 // last, so its message listener comes after the one above.
 startHub();
+// What pages get: their changes' CSS, and nothing else of what is stored (pages.js).
+startPages();
 start();
 

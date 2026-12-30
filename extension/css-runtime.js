@@ -1,4 +1,5 @@
 // Bundled content script: CSS mods work without Chrome's optional User Scripts switch.
+// It asks the background for its own page's changes (pages.js): a content script can't read the extension's storage.
 (() => {
   const matches = (pattern, href) => {
     try {
@@ -12,10 +13,10 @@
       return new RegExp('^' + path.split('*').map(s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$').test(u.pathname + u.search);
     } catch { return false; }
   };
-  let mods = {}, scheduled = false;
+  let mods = [], scheduled = false;
   function sync() {
     scheduled = false;
-    const wanted = Object.values(mods).filter(m => m.enabled !== false && m.css?.trim() &&
+    const wanted = mods.filter(m => m.css?.trim() &&
       (!m.featuredKey || m.matches[0] === location.origin + '/*') && m.matches.some(p => matches(p, location.href)));
     const ids = new Set(wanted.map(m => m.id));
     for (const el of document.querySelectorAll('style[data-beedazzle]')) if (!ids.has(el.dataset.beedazzle)) el.remove();
@@ -26,8 +27,20 @@
     }
   }
   function schedule() { if (!scheduled) { scheduled = true; queueMicrotask(sync); } }
-  chrome.storage.local.get('mods').then(s => { mods = s.mods || {}; schedule(); });
-  chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.mods) { mods = changes.mods.newValue || {}; schedule(); } });
+  function take(r) { if (Array.isArray(r?.mods)) { mods = r.mods; schedule(); } }
+  // The background may be starting (it sleeps when idle): one that doesn't answer is asked again.
+  async function ask(tries = 4) {
+    for (let i = 0; i < tries; i++) {
+      try {
+        const r = await chrome.runtime.sendMessage({ type: 'beedazzle-css' });
+        if (r) return take(r);
+      } catch { if (!chrome.runtime?.id) return; } // the extension was updated or removed
+      await new Promise(r => setTimeout(r, 150 * 2 ** i));
+    }
+  }
+  chrome.runtime.onMessage.addListener(msg => { if (msg?.type === 'beedazzle-css') take(msg); });
+  ask();
   new MutationObserver(schedule).observe(document, { childList: true, subtree: true });
   addEventListener('popstate', schedule);
+  addEventListener('pageshow', e => { if (e.persisted) ask(); }); // back from Chrome's page cache, which hears nothing
 })();

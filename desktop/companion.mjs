@@ -5,7 +5,7 @@ import http from 'node:http';
 import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { TOOLS, PORT, STORE_EXTENSION, secret, equalSecret, allowedOrigin, validHost, Pairing, Relay, NativeMods, rpc, targetOrigin, validateTool } from './core.mjs';
+import { TOOLS, PORT, STORE_EXTENSION, secret, equalSecret, allowedOrigin, validHost, signed, RequestSigns, Pairing, Relay, NativeMods, rpc, targetOrigin, validateTool } from './core.mjs';
 import { detectAgents, runAgent, validModel, validEffort } from './agents.mjs';
 import { AGENTS, EFFORT_LABELS, modelCatalog, modelChoices, resolveChoice } from './models.mjs';
 import { reconstructionPreset } from './presets.mjs';
@@ -29,6 +29,7 @@ import { registerNativeHost, launchCommand } from './native-host.mjs';
 import { Analytics } from './analytics.mjs';
 import { HubMods } from './hub.mjs';
 import { FeaturedChanges } from './featured.mjs';
+import { procPeerUid } from './listeners.mjs';
 
 leaveElectronNode();
 
@@ -36,7 +37,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = defaultDataDir();
 await fs.mkdir(path.join(dataDir, 'jobs'), { recursive: true, mode: 0o700 });
 // The /health answer; scripts/companion-version.mjs and the Linux/Windows shell read the version from it.
-const HEALTH = { name: 'BeeDazzle', version: '0.21.0' };
+const HEALTH = { name: 'BeeDazzle', version: '0.21.1' };
 const analytics = new Analytics({ dataDir, version: HEALTH.version });
 analytics.track('app_opened', { shell: { darwin: 'mac', win32: 'windows' }[process.platform] || 'linux' });
 let state = { mods: {}, history: {}, agent: 'codex', models: {}, efforts: {} };
@@ -235,18 +236,35 @@ async function ask(target, text, agentName, files = [], model, effort, from = 'm
   });
 }
 
-async function readJSON(req, limit = 2_000_000) {
-  let data = '';
-  for await (const chunk of req) { data += chunk; if (data.length > limit) throw new Error('Request too large.'); }
-  return JSON.parse(data || '{}');
+async function readText(req, limit = 2_000_000) {
+  const chunks = []; let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > limit) throw new Error('Request too large.'); chunks.push(chunk); }
+  return Buffer.concat(chunks).toString('utf8');
 }
-const json = (res, code, body) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(body == null ? '' : JSON.stringify(body)); };
+// Always an object: `null` or a number is no request.
+const parsed = text => { const value = JSON.parse(text || '{}'); if (!value || typeof value !== 'object') throw new Error('Invalid request.'); return value; };
+const readJSON = async (req, limit) => parsed(await readText(req, limit));
+// `res.proves`: the paired extension asked, so the answer is signed over its nonce (core.mjs, RequestSigns).
+const json = (res, code, body) => {
+  const text = body == null ? '' : JSON.stringify(body);
+  res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...(res.proves ? { 'x-beedazzle-proof': signed(res.proves.token, ['answer', res.proves.nonce, String(code), text]) } : {}) }); res.end(text);
+};
+const signs = new RequestSigns();
+// Linux says which account opened a connection: another account on this computer gets nothing. (root could do
+// anything here anyway; unknown is let through, since every answer below still needs a secret or the pairing.)
+const peers = new WeakMap();
+const otherAccount = socket => {
+  if (process.platform !== 'linux') return false;
+  if (!peers.has(socket)) peers.set(socket, procPeerUid({ address: socket.remoteAddress, port: socket.remotePort }, { address: socket.localAddress, port: socket.localPort }).then(uid => uid !== null && uid !== 0 && uid !== process.getuid(), () => false));
+  return peers.get(socket);
+};
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin;
   if (!validHost(req.headers.host) || !allowedOrigin(origin)) return json(res, 403, { error: 'Only the BeeDazzle extension and agents on this computer can use the BeeDazzle app.' });
   try {
     const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
     if (url.pathname === '/health' && req.method === 'GET') return json(res, 200, HEALTH);
+    if (await otherAccount(req.socket)) return json(res, 403, { error: 'Only the account that runs BeeDazzle can use it.' });
     if (url.pathname === '/agent/mcp') {
       const response = await connectedRequest({ method: req.method, host: req.headers.host, origin, authorization: req.headers.authorization, protocol: req.headers['mcp-protocol-version'], message: req.method === 'POST' ? await readJSON(req) : undefined }, connections, async (name, args, connection) => {
         const result = await connectedCall(name, args, connection);
@@ -284,11 +302,13 @@ const server = http.createServer(async (req, res) => {
         : isMacApp(active.target.key) ? { tools: pinnedMacTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'jvm' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : isGenericApp(active.target.key) || active.target.key.endsWith(':installed') ? { tools: pinnedGenericTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'native' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : { tools: [...(active.target.kind === 'browser' ? PAGE_TOOLS : TOOLS), ...ATTACHMENT_TOOLS, ...(active.target.kind === 'browser' ? [] : [IMAGE_BACKGROUND_TOOL])], instructions: ATTACHMENT_INSTRUCTIONS });
       return json(res, result ? 200 : 202, result);
     }
-    if (!extensionOrigin || extensionOrigin !== state.browser?.origin || !equalSecret(req.headers.authorization, `Bearer ${state.browser?.token}`)) return json(res, 401, { error: 'Connect the BeeDazzle extension to the BeeDazzle app.' });
+    const text = req.method === 'POST' ? await readText(req, url.pathname === '/ext/result' ? 24_000_000 : undefined) : ''; // a full-page screenshot
+    if (!extensionOrigin || extensionOrigin !== state.browser?.origin || !(equalSecret(req.headers.authorization, `Bearer ${state.browser?.token}`) || signs.check(state.browser?.token, { method: req.method, path: url.pathname + url.search, headers: req.headers, body: text }))) return json(res, 401, { error: 'Connect the BeeDazzle extension to the BeeDazzle app.' });
+    if (signs.nonce(req.headers)) res.proves = { token: state.browser.token, nonce: signs.nonce(req.headers) };
     browserSeen = Date.now();
     if (url.pathname === '/ext/poll' && req.method === 'GET') { await loadCatalog(); return json(res, 200, { commands: relay.poll(), busy: jobs.size > 0, browserBusy: [...jobs].some(j => isExtension(j.target)), runs: [...jobs].filter(j => isExtension(j.target)).map(runInfo), agentReady: agents.some(a => a.ready), agent: state.agent, agents: extAgents() }); }
     if (req.method !== 'POST') return json(res, 405, { error: 'POST required.' });
-    const body = await readJSON(req, url.pathname === '/ext/result' ? 24_000_000 : undefined); // a full-page screenshot
+    const body = parsed(text);
     if (url.pathname === '/ext/result') { relay.result(body.id, body.result); return json(res, 200, { ok: true }); }
     // One dictation sign-in for both: the paired extension sends its token if it has one and gets the app's
     // back. The host keeps the first one (a Mac host without accounts says so and the extension signs in itself).

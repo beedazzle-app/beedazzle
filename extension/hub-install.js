@@ -17,8 +17,11 @@ const el = (tag, cls, text) => {
 };
 const ask = (msg) => chrome.runtime.sendMessage({ ...msg, req });
 
+// Characters that reorder the text around them can make code read as something it isn't: they are written out.
+const plain = (source) => source.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, (c) => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}]`);
+
 function codeBlock(path, source) {
-  const lines = source.replace(/\n$/, '').split('\n');
+  const lines = plain(source).replace(/\n$/, '').split('\n');
   const fig = el('figure', 'file');
   const cap = el('figcaption');
   cap.append(el('span', 'path', path), el('span', 'count', `${lines.length} ${lines.length === 1 ? 'line' : 'lines'}`));

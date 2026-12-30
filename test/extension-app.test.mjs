@@ -8,20 +8,28 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { signed } from '../desktop/core.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // A fake app: `up` says whether it answers; /ext/poll fails `failPolls` times before it answers.
+let refuse = false, atAccount = null;
 let up = false, failPolls = 0, polls = 0;
+// `signs`: the token this app signs its answers with (none: an app from before that). `heard`: the sign-ins it got.
+let signs = null; const heard = [];
 const server = http.createServer((req, res) => {
   if (!up) return req.socket.destroy();
+  if (req.headers.authorization) heard.push(req.headers.authorization);
+  const end = res.end.bind(res);
+  res.end = (text = '') => { if (signs && req.headers['x-beedazzle-nonce']) res.setHeader('x-beedazzle-proof', signed(signs, ['answer', req.headers['x-beedazzle-nonce'], String(res.statusCode), text])); return end(text); };
+  if (req.url === '/ext/account') { atAccount?.(); res.statusCode = refuse ? 401 : 200; return res.end(JSON.stringify({ token: null })); }
   if (req.url === '/health') return res.end(JSON.stringify({ name: 'BeeDazzle' }));
   if (req.url === '/ext/poll') {
     polls += 1;
-    if (failPolls > 0) { failPolls -= 1; res.writeHead(500); return res.end(JSON.stringify({ error: 'busy for a moment' })); }
+    if (failPolls > 0) { failPolls -= 1; res.statusCode = 500; return res.end(JSON.stringify({ error: 'busy for a moment' })); }
     return res.end(JSON.stringify({ commands: [], busy: false, runs: [], agentReady: true, agent: 'claude', agents: [] }));
   }
-  res.writeHead(404); res.end('{}');
+  res.statusCode = 404; res.end('{}');
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -50,7 +58,7 @@ globalThis.chrome = {
   debugger: { onEvent: event(), onDetach: event() },
   userScripts: { getScripts: async () => [] },
 };
-const { startApp, companionLoop, NATIVE_HOST } = await import(pathToFileURL(path.join(dir, 'companion.js')).href);
+const { startApp, companionLoop, companionFetch, NATIVE_HOST } = await import(pathToFileURL(path.join(dir, 'companion.js')).href);
 test.after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 test('a running app is left alone', async () => {
@@ -80,4 +88,38 @@ test('one missed poll doesn’t mark the app closed', async () => {
   store.local.brain = 'companion';
   assert.ok(polls >= 2);
   assert.ok(statuses.length > 0 && statuses.every((s) => s.connected === true), JSON.stringify(statuses));
+});
+
+test('an app that signs its answers is the only one listened to, and never gets the token again', async () => {
+  up = true; heard.length = 0; delete store.local.companionProves;
+  // An app from before: the token goes along, as it did.
+  await companionFetch('/ext/account', {});
+  assert.deepEqual(heard, ['Bearer token']); assert.equal(store.local.companionProves, undefined);
+  signs = 'token';
+  await companionFetch('/ext/account', {});
+  assert.equal(store.local.companionProves, true);
+  heard.length = 0;
+  await companionFetch('/ext/account', {});
+  assert.match(heard[0], /^BeeDazzle [0-9a-f]{64}$/);
+  // Answers without a signature, or with another token's.
+  for (signs of [null, 'guess']) {
+    await assert.rejects(companionFetch('/ext/poll'), /Something else is answering/);
+    assert.equal(store.local.companionToken, 'token');
+  }
+  assert(heard.every((h) => !h.includes('Bearer')));
+  // Its requests are not carried out.
+  signs = null; let done = 0;
+  const statuses = [];
+  await companionLoop({ status: async (s) => { statuses.push(s); }, reply: async () => { done += 1; }, tool: async () => { done += 1; } });
+  assert.equal(done, 0); assert(statuses.every((s) => s.connected === false));
+  // A refusal that comes back after pairing again is about the old pairing.
+  refuse = true; atAccount = () => { store.local.companionToken = 'newer'; };
+  await assert.rejects(companionFetch('/ext/account', {}));
+  assert.equal(store.local.companionToken, 'newer');
+  atAccount = null; store.local.companionToken = 'token'; store.local.companionProves = true;
+  // Refused: paired with another browser since. Connecting starts over.
+  refuse = true;
+  await assert.rejects(companionFetch('/ext/account', {}));
+  assert.equal(store.local.companionToken, undefined); assert.equal(store.local.companionProves, undefined);
+  refuse = false; store.local.companionToken = 'token';
 });

@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { IMAGE_MARKER, imageRecord, materializeImages, retainedImages } from './image-background.mjs';
 
 // The companion's port: 8798, which the extension and agent configs use. BEEDAZZLE_PORT (an integer from
@@ -56,6 +56,27 @@ export function validateArguments(schema, input) {
     if (typeof value === 'string' && value.length > 100000) throw new Error(`${key} is too long.`);
   }
   return input;
+}
+
+// The paired extension and this app show each other that they hold the pairing's token without sending it
+// (extension/companion.js): the extension signs each request with a new nonce and the time, and the app signs
+// each answer over that nonce. An extension from before 0.14.1 sends the token itself (Bearer), which still works.
+export const signed = (token, parts) => createHmac('sha256', token).update(parts.join('\n')).digest('hex');
+const NONCE = /^[0-9a-f]{32}$/, SIGNED_FOR = 60000;
+export class RequestSigns {
+  constructor(now = Date.now) { this.now = now; this.seen = new Map(); }
+  // The request's nonce when it can be answered with a proof, else ''.
+  nonce(headers) { return NONCE.test(headers['x-beedazzle-nonce'] || '') ? headers['x-beedazzle-nonce'] : ''; }
+  check(token, { method, path, headers, body }) {
+    const nonce = this.nonce(headers), time = headers['x-beedazzle-time'] || '', now = this.now();
+    if (typeof token !== 'string' || !nonce || !/^\d{1,15}$/.test(time) || Math.abs(now - Number(time)) > SIGNED_FOR) return false;
+    if (!equalSecret(headers.authorization, `BeeDazzle ${signed(token, ['request', method, path, nonce, time, body])}`)) return false;
+    // Each one counts once, so a copy of a request is worth nothing.
+    for (const [n, until] of this.seen) if (until < now) this.seen.delete(n);
+    if (this.seen.has(nonce)) return false;
+    this.seen.set(nonce, now + 2 * SIGNED_FOR);
+    return true;
+  }
 }
 
 export class Pairing {
@@ -187,7 +208,7 @@ export async function rpc(message, call, { tools = TOOLS, instructions = 'Only c
   if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return { jsonrpc: '2.0', id: message?.id ?? null, error: { code: -32600, message: 'Invalid request' } };
   if (message.id === undefined) return null;
   const base = { jsonrpc: '2.0', id: message.id };
-  if (message.method === 'initialize') return { ...base, result: { protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(message.params?.protocolVersion) ? message.params.protocolVersion : '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'beedazzle', version: '0.21.0' }, instructions } };
+  if (message.method === 'initialize') return { ...base, result: { protocolVersion: ['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'].includes(message.params?.protocolVersion) ? message.params.protocolVersion : '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'beedazzle', version: '0.21.1' }, instructions } };
   if (message.method === 'ping') return { ...base, result: {} };
   if (message.method === 'tools/list') return { ...base, result: { tools: explain(tools) } };
   if (message.method === 'tools/call') {

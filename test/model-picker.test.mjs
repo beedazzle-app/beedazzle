@@ -86,7 +86,7 @@ if (!globalThis.navigator?.locks) {
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'test', locks: { request(name, fn) { const run = (chains.get(name) ?? Promise.resolve()).then(fn); chains.set(name, run.catch(() => {})); return run; } } } });
 }
 
-const send = (msg) => new Promise((resolve) => { for (const f of onMessage.fns) if (f(msg, { id: chrome.runtime.id }, resolve) === true) return; resolve(undefined); });
+const send = (msg) => new Promise((resolve) => { for (const f of onMessage.fns) if (f(msg, { id: chrome.runtime.id, origin: `chrome-extension://${chrome.runtime.id}` }, resolve) === true) return; resolve(undefined); });
 const ask = async (text, tabId = 7, interrupt = false) => { const r = await send({ type: 'beedazzle-chat', text, tabId, interrupt }); assert.equal(r.ok, true, JSON.stringify(r)); };
 const status = () => store.session.bridgeStatus ?? {};
 const logOf = (id) => store.local.chats?.find((c) => c.id === id)?.log ?? [];

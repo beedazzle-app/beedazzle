@@ -84,8 +84,35 @@ export async function takeOff(mod) {
   }
 }
 
-export async function saveMod(input, tab) {
-  return navigator.locks.request('beedazzle-mod-edit', () => saveModLocked(input, tab));
+export async function saveMod(input, tab, options) {
+  return navigator.locks.request('beedazzle-mod-edit', () => saveModLocked(input, tab, null, options));
+}
+
+// ---------- requests answered by a cloud model with the page in its prompt (background.js, API mode) ----------
+// Such a request works on the site the person asked about and nothing else: the tab must still be there, only that page's changes can be edited or
+// deleted, and a change that runs code on other sites too is saved switched off, for the person to turn on.
+
+// `*.example.com` and `www.example.com` count as the site of www.example.com; mail.example.com doesn't.
+function onlySite(matches, url) {
+  const { protocol, hostname, host } = new URL(url), base = hostname.replace(/^www\./, '');
+  return matches.every((p) => {
+    if (protocol === 'file:') return p === url.split(/[?#]/)[0];
+    const m = /^(\*|https?):\/\/([^/]*)\//.exec(String(p).trim());
+    const at = m?.[2].replace(/^\*\./, '');
+    return !!m && (at === hostname || at === host || at === base || at.endsWith(`.${base}`));
+  });
+}
+// CSS that can call another server (a picture or a sheet from an address), however it is spelled.
+const callsOut = (css) => /@import|(?:url|src|image-set)\(\s*["']?\s*(?!data:|#)/i.test(String(css ?? '').replace(/\\([0-9a-f]{1,6})\s?/gi, (_, h) => (parseInt(h, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(h, 16)) : '')));
+
+export async function pinnedTool(name, input, target) {
+  const tab = await chrome.tabs.get(target.id).catch(() => null);
+  if (!editable(tab) || new URL(tab.url).origin !== new URL(target.url).origin) return { content: 'The tab has gone to another site since the request. Tell the user, and stop.', isError: true };
+  const { tab_id, ...args } = input;
+  if (args.id != null && ['save_mod', 'delete_mod'].includes(name) && !(await modsFor(tab)).some((m) => m.id === args.id)) return { content: `No change on this page has id "${args.id}".`, isError: true };
+  if (name !== 'save_mod') return execTool(name, args, tab);
+  const reach = Array.isArray(args.matches) && !onlySite(args.matches, tab.url) && (args.js?.trim() || callsOut(args.css));
+  return saveMod(args, tab, { off: !!reach });
 }
 
 // Invoked only by the two extension panels. The key selects packaged assets,
@@ -114,7 +141,7 @@ async function remember(before, after) {
   const { modHistory = [] } = await chrome.storage.local.get('modHistory');
   await chrome.storage.local.set({ modHistory: [...modHistory, { before, after }].slice(-30) });
 }
-async function saveModLocked(input, tab, addedKey) {
+async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
   const mods = await getMods();
   const existing = input.id ? mods[input.id] : null;
   if (input.id && !existing) return { content: `No saved mod has id "${input.id}". Leave out id to create a new mod.`, isError: true };
@@ -151,7 +178,7 @@ async function saveModLocked(input, tab, addedKey) {
     css: input.css ?? '',
     js: input.js ?? '',
     ...(ai ? { ai } : {}),
-    enabled: true,
+    enabled: !off,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
     ...(key ? { featuredKey: key } : {}),
@@ -165,6 +192,15 @@ async function saveModLocked(input, tab, addedKey) {
     here = (await chrome.tabs.query({ url: mod.matches })).some((t) => t.id === tab?.id);
   } catch (e) {
     return { content: `Invalid match pattern: ${e?.message || e}`, isError: true };
+  }
+  if (off) {
+    mods[mod.id] = mod;
+    await putMods(mods);
+    await registerAll();
+    if (existing && existing.enabled !== false) await takeOff(existing);
+    await remember(existing, mod);
+    changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
+    return { content: J({ id: mod.id, saved: true, on: false, ranOnCurrentTab: false, note: 'Saved, switched off: it runs code on other sites than this one, so the user turns it on. Tell them to check it and press its switch in the BeeDazzle panel, or save it for this site only.' }) };
   }
   if (addedKey && (!here || !isCurrentSite(await activeTab(), tab, addedKey)))
     return { isError: true, content: 'The selected tab changed. Open the site menu and try again.' };
@@ -263,18 +299,21 @@ export async function setEnabled(id, enabled, tab) {
 
 const inPage = async (tab, func, ...args) => (await chrome.scripting.executeScript({ target: { tabId: tab.id }, func, args }))[0]?.result;
 
+// A page can't close the <page> it is quoted in, or write a <request> of its own.
+export const quoted = (text) => String(text ?? '').replace(/<(?=\/?(?:page|request|earlier_in_this_chat|saved_mods_for_this_page|errors_since_last_message)\b)/gi, '&lt;');
+
 export async function readPage(tab, { mode = 'outline', selector, max_chars: max = OUTLINE_CHARS } = {}) {
   if (mode === 'text') {
     const p = await inPage(tab, pageText, max, selector ?? null);
     if (!p) throw new Error('The page did not answer (it may be loading or navigating).');
     if (p.error) throw new Error(p.error);
-    return `<page url=${J(p.url)} title=${J(p.title)}>\n${p.text}${p.truncated ? `\n(cut at ${max} characters)` : ''}\n</page>`;
+    return `<page url=${J(p.url)} title=${quoted(J(p.title))}>\n${quoted(p.text)}${p.truncated ? `\n(cut at ${max} characters)` : ''}\n</page>`;
   }
   const p = await inPage(tab, pageOutline, max, selector ?? null);
   if (!p) throw new Error('The page did not answer (it may be loading or navigating).');
   if (p.error) throw new Error(p.error);
   const cut = p.truncated ? `\n(outline cut at ${max.toLocaleString()} characters; scope it with selector, or use query_page / find)` : '';
-  return `<page url=${J(p.url)} title=${J(p.title)}>\n${p.outline}${cut}\n</page>`;
+  return `<page url=${J(p.url)} title=${quoted(J(p.title))}>\n${quoted(p.outline)}${cut}\n</page>`;
 }
 
 // Waits for a tab to finish loading (or gives up after `ms`).
@@ -451,6 +490,7 @@ export function describeResult(name, input, content, isError) {
     data = JSON.parse(content);
   } catch {}
   if (name === 'save_mod') {
+    if (!isError && data.on === false) return `Saved “${input.name}”, switched off: it runs on other sites too. Turn it on when you have checked it.`;
     if (!isError) return data.ranOnCurrentTab === false ? `Saved “${input.name}” (doesn't apply to this page)` : `Applied “${input.name}”`;
     const why = data.errors?.[0] ?? content;
     return `“${input.name}” hit an error: ${String(why).split('\n')[0]}`;

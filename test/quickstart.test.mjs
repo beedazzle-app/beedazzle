@@ -64,13 +64,13 @@ test('companion cannot follow focus to another tab, broaden matches, or edit ano
   tab.url='https://other.example';await assert.rejects(scopedBrowserCall({name:'get_page',target,input:{}}),/navigated/);
 });
 test('bundled CSS runtime restores changes on fresh load, handles wildcard hosts, and removes disabled styles',async()=>{
-  const styles=[];let changed,mutation;
+  const styles=[];let told,mutation,asked=0;
   const document={documentElement:{append(el){styles.push(el);}},querySelectorAll:()=>styles,createElement:()=>({dataset:{},textContent:'',remove(){styles.splice(styles.indexOf(this),1);}})};
   const mod={id:'a',enabled:true,css:'body{color:green}',matches:['https://*.example.com/articles/*']};
-  const context=vm.createContext({document,URL,location:{href:'https://news.example.com/articles/1'},queueMicrotask,addEventListener(){},MutationObserver:class{constructor(fn){mutation=fn;}observe(){}},chrome:{storage:{local:{get:async()=>({mods:{a:mod}})},onChanged:{addListener(fn){changed=fn;}}}}});
-  vm.runInContext(await fs.readFile(new URL('../extension/css-runtime.js',import.meta.url),'utf8'),context);await new Promise(r=>setImmediate(r));
-  assert.equal(styles.length,1);assert.equal(styles[0].textContent,mod.css);
+  const context=vm.createContext({document,URL,location:{href:'https://news.example.com/articles/1'},queueMicrotask,addEventListener(){},MutationObserver:class{constructor(fn){mutation=fn;}observe(){}},setTimeout,chrome:{runtime:{id:'x',sendMessage:async m=>{assert.equal(m.type,'beedazzle-css');return asked++?{mods:[mod]}:undefined;},onMessage:{addListener(fn){told=fn;}}}}});
+  vm.runInContext(await fs.readFile(new URL('../extension/css-runtime.js',import.meta.url),'utf8'),context);await new Promise(r=>setTimeout(r,250));
+  assert.equal(asked,2,'a background that was still starting is asked again');assert.equal(styles.length,1);assert.equal(styles[0].textContent,mod.css);
   mutation();await new Promise(r=>setImmediate(r));assert.equal(styles.length,1);
-  changed({mods:{newValue:{a:{...mod,enabled:false}}}},'local');await new Promise(r=>setImmediate(r));assert.equal(styles.length,0);
-  changed({mods:{newValue:{a:{...mod,matches:['https://other.example.com/*']}}}},'local');await new Promise(r=>setImmediate(r));assert.equal(styles.length,0);
+  told({type:'beedazzle-css',mods:[]});await new Promise(r=>setImmediate(r));assert.equal(styles.length,0);
+  told({type:'beedazzle-css',mods:[{...mod,matches:['https://news.example.com/other/*']}]});await new Promise(r=>setImmediate(r));assert.equal(styles.length,0);
 });
