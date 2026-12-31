@@ -85,17 +85,18 @@ test('a phase stays a second and a half, the newest wins, and what plays once co
   assert.equal(s.phase, 'thinking');
   s = showing(s, { phase: 'message' }, 1600);
   assert.equal(s.phase, 'message');
-  assert.equal(showing(s, { phase: 'thinking' }, 4000), s);
+  // It reads the message and nods before the next thing is shown.
+  assert.equal(showing(s, { phase: 'thinking' }, 6400), s);
   const again = showing(s, { phase: 'message', again: true }, 2000);
   assert.deepEqual([again.cat, again.n], ['work-message', s.n + 1]);
   assert.equal(showing(s, { phase: 'stopped' }, 1700).phase, 'stopped');
-  s = showing(s, { phase: 'thinking' }, 4100);
+  s = showing(s, { phase: 'thinking' }, 6500);
   assert.equal(s.phase, 'thinking');
   // JavaScript has the computer; the words and the time are still those of the same phase.
-  s = showing(s, { phase: 'making', part: 'css' }, 6000);
-  assert.equal(showing(s, { phase: 'making', part: 'js' }, 6500), s);
-  s = showing(s, { phase: 'making', part: 'js' }, 7600);
-  assert.deepEqual([s.cat, s.since], ['work-computer', 6000]);
+  s = showing(s, { phase: 'making', part: 'css' }, 9000);
+  assert.equal(showing(s, { phase: 'making', part: 'js' }, 9500), s);
+  s = showing(s, { phase: 'making', part: 'js' }, 10600);
+  assert.deepEqual([s.cat, s.since], ['work-computer', 9000]);
 });
 
 test('thinking goes round its four cats; anything else for long has a coffee now and then', () => {
@@ -111,7 +112,7 @@ test('thinking goes round its four cats; anything else for long has a coffee now
     return cats;
   };
   assert.deepEqual(run('thinking', 42000), [[0, 'thinking'], [10, 'building'], [20, 'ideas'], [30, 'coffee'], [40, 'thinking']]);
-  assert.deepEqual(run('trying', 60000), [[0, 'computer'], [12, 'coffee'], [18, 'computer'], [32, 'coffee'], [38, 'computer'], [52, 'coffee'], [58, 'computer']]);
+  assert.deepEqual(run('trying', 60000), [[0, 'computer'], [12, 'coffee'], [22, 'computer'], [32, 'coffee'], [42, 'computer'], [52, 'coffee']]);
 });
 
 test('the cat to have ready is the one that comes next', () => {

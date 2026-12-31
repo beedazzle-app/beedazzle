@@ -2,7 +2,8 @@
 // change it writes has got. No chrome.* and no DOM: the panel, the background and the BeeDazzle app's window
 // use this same file, and test/work.test.mjs runs it in Node.
 
-/** Everything the card can show. `cat`: a picture in cats/; `block`: the card's color; `once`: plays once, for this long. */
+/** Everything the card can show. `cat`: a picture in cats/; `block`: the card's color; `once`: plays once, for as long as the story in
+ *  its picture takes (in ms), so that the confetti has flown and the flag is out before the card goes. */
 export const PHASES = {
   thinking: { cat: 'work-thinking', words: 'Thinking', block: 'lilac' },
   reading: { cat: 'work-reading', words: 'Reading the page', block: 'sky' },
@@ -11,9 +12,9 @@ export const PHASES = {
   trying: { cat: 'work-computer', words: 'Trying it out', block: 'dusk' },
   looking: { cat: 'work-camera', words: 'Checking how it looks', block: 'sky' },
   writing: { cat: 'work-writing', words: 'Writing back', block: 'honey' },
-  message: { cat: 'work-message', words: 'Got it', block: 'honey', once: 2500 },
-  stopped: { cat: 'work-stopped', words: 'Stopped', block: 'stone', once: 2500 },
-  done: { cat: 'work-done', words: 'Done', block: 'leaf', once: 2400 },
+  message: { cat: 'work-message', words: 'Got it', block: 'honey', once: 4900 },
+  stopped: { cat: 'work-stopped', words: 'Stopped', block: 'stone', once: 4700 },
+  done: { cat: 'work-done', words: 'Done', block: 'leaf', once: 6200 },
 };
 const COFFEE = 'work-coffee';
 const THINKERS = ['work-thinking', 'work-building', 'work-ideas', COFFEE]; // thinking takes the longest: one after the other
@@ -260,7 +261,7 @@ export function workAfter(w, ev, now) {
 
 const LEAST = 1500; // a phase stays at least this long, also when the steps go faster
 const TURN = 10000; // thinking: this long for each of its cats
-const LONG = 12000, LONG_FOR = 6000, LONG_EVERY = 20000; // another phase for long: a coffee now and then
+const LONG = 12000, LONG_FOR = 10000, LONG_EVERY = 20000; // another phase for long: a coffee now and then, down to the last drop
 
 /**
  * What to show now. `shown`: what this gave the last time (null at first); `want`: { phase, part }, which may be a
