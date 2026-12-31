@@ -111,8 +111,8 @@ out: only files are read.
   duplicates (same exe and arguments; the user's Start menu first), follows Squirrel's
   `Update.exe --processStart X.exe [--process-start-args …]` to the newest `app-*\X.exe` (the
   Squirrel folder is `path`), and finds the engine beside the exe (`resources\app.asar`,
-  `libcef.dll`, `chrome_100_percent.pak`) or in its newest `<version>` folder (Chrome, Edge). The
-  slug is the shortcut's name. `running` compares process names (`tasklist`); `inventory` still
+  `libcef.dll`, `chrome_100_percent.pak`), in its newest `<version>` folder (Chrome, Edge) or in the
+  folder named after its build's commit (Visual Studio Code). The slug is the shortcut's name. `running` compares process names (`tasklist`); `inventory` still
   checks each pid's path (CIM). Paths are compared in their long form on both sides (`fs.realpath`): a
   shortcut may name its folder by the 8.3 short name (`C:\Users\RUNNER~1\…`) where CIM reports the long one. A relaunched app whose main process has another exe name than the
   shortcut's target is found through `netstat` (the listener on the port) and remembered. When the

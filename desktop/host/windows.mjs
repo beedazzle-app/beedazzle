@@ -444,12 +444,27 @@ export function createAdapter(options = {}) {
   // Electron: resources\app.asar (or electron.asar, default_app.asar). Chromium/CEF: libcef.dll,
   // or chrome_100_percent.pak with resources.pak or snapshot_blob.bin, beside the exe or in its
   // newest <version> folder (Chrome, Edge, Brave keep them in Application\<version>\).
+  const chromium = async d => await exists(win.join(d, 'libcef.dll')) || (await exists(win.join(d, 'chrome_100_percent.pak')) && (await exists(win.join(d, 'resources.pak')) || await exists(win.join(d, 'snapshot_blob.bin'))));
+  const packedApp = async d => await exists(win.join(d, 'resources', 'app.asar')) || await exists(win.join(d, 'resources', 'app', 'package.json'));
+  // Visual Studio Code keeps only Code.exe in its folder and the rest of Electron in a folder named
+  // after the build's commit (Microsoft VS Code\16507d91be\resources\app). An update puts the new one
+  // beside the old one until the app has restarted, so the newest build comes first.
+  async function commitFolder(folder) {
+    let names = [];
+    try { names = (await fs.readdir(folder)).map(String).filter(n => /^[0-9a-f]{7,40}$/i.test(n)); } catch {}
+    const found = [];
+    for (const n of names) {
+      const d = win.join(folder, n);
+      if (await chromium(d) && await packedApp(d)) found.push({ d, at: await fs.stat(win.join(d, 'resources', 'app', 'package.json')).then(s => Number(s.mtimeMs) || 0, () => 0) });
+    }
+    return found.sort((a, b) => b.at - a.at)[0]?.d || null;
+  }
   async function engineOf(folder) {
     if (inside(win.join(folder, 'x'), systemRoot())) return null;
     const at = (...p) => exists(win.join(folder, ...p));
     if (await at('resources', 'app.asar') || await at('resources', 'electron.asar') || await at('resources', 'default_app.asar')) return 'electron';
-    const chromium = async d => await exists(win.join(d, 'libcef.dll')) || (await exists(win.join(d, 'chrome_100_percent.pak')) && (await exists(win.join(d, 'resources.pak')) || await exists(win.join(d, 'snapshot_blob.bin'))));
     if (await chromium(folder)) return await at('resources', 'app', 'package.json') ? 'electron' : 'chromium';
+    if (await commitFolder(folder)) return 'electron';
     let names = [];
     try { names = (await fs.readdir(folder)).map(String); } catch {}
     for (const v of names.filter(n => /^\d+(\.\d+){1,3}$/.test(n)).sort((a, b) => compareVersions(b, a)).slice(0, 2)) {
@@ -761,7 +776,11 @@ export function createAdapter(options = {}) {
         if (main) {
           const result = { pid: main.ProcessId, path: install.root };
           // CEF uses its verified web origin. Only Electron ships a renderer resources directory.
-          if (install.engine !== 'chromium') result.resources = win.join(win.dirname(main.ExecutablePath), 'resources') + '\\';
+          if (install.engine !== 'chromium') {
+            const folder = win.dirname(main.ExecutablePath);
+            const base = await exists(win.join(folder, 'resources')) ? folder : await commitFolder(folder) || folder;
+            result.resources = win.join(base, 'resources') + '\\';
+          }
           return result;
         }
         if (now() >= deadline) throw new Error(`${name} did not start with the connection enabled. If it is updating, wait for it to finish, then click Reconnect.`);

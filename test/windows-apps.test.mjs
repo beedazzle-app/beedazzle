@@ -35,8 +35,8 @@ function fakeFs(files = []) {
   const addDirs = p => { for (let d = win.dirname(p); !dirs.has(key(d)); d = win.dirname(d)) { dirs.add(key(d)); if (win.dirname(d) === d) break; } };
   const enoent = p => Object.assign(new Error('ENOENT ' + p), { code: 'ENOENT' });
   const fs = {
-    add(p, data = Buffer.alloc(0)) { entries.set(key(p), { name: win.resolve(p), data }); addDirs(p); },
-    async stat(p) { if (entries.has(key(p)) || dirs.has(key(p))) return { isDirectory: () => dirs.has(key(p)) }; throw enoent(p); },
+    add(p, data = Buffer.alloc(0), mtimeMs = 0) { entries.set(key(p), { name: win.resolve(p), data, mtimeMs }); addDirs(p); },
+    async stat(p) { if (entries.has(key(p)) || dirs.has(key(p))) return { isDirectory: () => dirs.has(key(p)), mtimeMs: entries.get(key(p))?.mtimeMs || 0 }; throw enoent(p); },
     async readdir(p) {
       if (!dirs.has(key(p))) throw enoent(p);
       const names = new Set();
@@ -103,8 +103,9 @@ const csv = list => list.map(p => `"${win.basename(p.ExecutablePath)}","${p.Proc
 const NO_TASKS = 'INFO: No tasks are running which match the specified criteria.\r\n';
 const decode = args => Buffer.from(args[args.indexOf('-EncodedCommand') + 1], 'base64').toString('utf16le');
 
-function world({ procs = [], shortcuts = SHORTCUTS, onSpawn, onTaskkill = (args, state) => { state.procs = state.procs.filter(p => p.ProcessId !== Number(args[1])); } } = {}) {
+function world({ procs = [], shortcuts = SHORTCUTS, files = [], onSpawn, onTaskkill = (args, state) => { state.procs = state.procs.filter(p => p.ProcessId !== Number(args[1])); } } = {}) {
   const fs = fakeFs(FILES);
+  for (const [file, mtimeMs] of files) fs.add(file, undefined, mtimeMs);
   const calls = [], spawned = [], scans = [], read = [];
   const state = { procs, netstat: { TCP: '', TCPv6: '' }, scanError: null };
   let clock = 0;
@@ -327,6 +328,28 @@ test('a listener outside the install, or not on loopback, is not taken', async (
     assert.ok(w.time() >= 15000);
     assert.equal((await w.adapter.inventory(['app:example-studio']))[0].pid, 0);
   }
+});
+
+// Visual Studio Code since 2026: Code.exe alone, and the rest in a folder named after the build's commit.
+test('an Electron app that keeps its files in a folder named after its build is found and connected', async () => {
+  const root = 'C:\\Program Files\\Example Code', exe = root + '\\Code.exe';
+  const build = (name, at) => ['chrome_100_percent.pak', 'resources.pak', 'snapshot_blob.bin', 'resources\\app\\package.json'].map(f => [`${root}\\${name}\\${f}`, at]);
+  const shortcuts = [row(COMMON_MENU, 'Example Code\\Example Code', exe)];
+  const started = { onSpawn: (file, args, state) => { state.procs.push(proc(5800, exe, `"${exe}" ${FLAGS(9777).join(' ')}`)); } };
+  const launch = async files => {
+    const w = world({ shortcuts, files: [[exe, 1], [root + '\\bin\\code.cmd', 1], ...files], ...started });
+    assert.equal((await w.adapter.listApps()).find(x => x.id === 'app:example-code').engine, 'electron');
+    return w.adapter.launch({ app: 'app:example-code', expectedPID: 0, port: 9777 });
+  };
+  assert.deepEqual(await launch(build('16507d91be', 10)), { pid: 5800, path: root, resources: root + '\\16507d91be\\resources\\' });
+  // While an update waits for a restart both builds are there: the newest counts, whatever its name.
+  assert.equal((await launch([...build('f6507d91be', 10), ...build('087f03b7aa', 20)])).resources, root + '\\087f03b7aa\\resources\\');
+  // The older layout, with everything beside the exe, is as before.
+  assert.equal((await launch([[root + '\\chrome_100_percent.pak', 1], [root + '\\resources.pak', 1], [root + '\\resources\\app\\package.json', 1]])).resources, root + '\\resources\\');
+
+  // A folder with such a name but no Electron in it says nothing.
+  const other = world({ shortcuts, files: [[exe, 1], [root + '\\16507d91be\\data.bin', 1], [root + '\\deadbeef\\resources\\app\\package.json', 1]] });
+  assert.equal((await other.adapter.listApps()).find(x => x.id === 'app:example-code').engine, null);
 });
 
 test('never a force-quit; apps without a web engine and unknown ids are refused before anything happens', async () => {
