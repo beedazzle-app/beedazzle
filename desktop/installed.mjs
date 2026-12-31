@@ -163,7 +163,7 @@ export class InstalledApps {
     if (refused) throw new Error(refused);
     if (generic) await this.checkInstall(item.path); // before the app is asked to quit
     this.restarts.set(app, [...attempts, this.now()]);
-    this.status(app, 'connecting', item.pid ? 'Reopening the app to connect…' : 'Opening your installed app…');
+    this.status(app, 'connecting', item.pid ? 'Reopening the app to connect…' : 'Opening your installed app…', { opening: !item.pid });
     await this.drop(app);
     const port = await this.portFor(app, item);
     const result = await this.host('launch-installed', { app, expectedPID: item.pid || 0, port });

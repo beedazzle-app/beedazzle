@@ -830,7 +830,7 @@ function welcome(app, another) {
       : `BeeDazzle can only change apps it started itself. Restarting closes ${app.name} and opens it again, so anything running in it stops. BeeDazzle never closes ${app.name} on its own: if you open it yourself later, click Restart here to bring your changes back.`,
     closed: `Open ${app.name} to change it. Your saved changes come back when it opens.`,
     missing: `BeeDazzle can’t find ${app.name} on this computer. Install it, then it shows up here.`,
-    connecting: app.native ? `Connecting to ${app.name}…` : `Restarting ${app.name}…`,
+    connecting: app.native ? `Connecting to ${app.name}…` : `${app.closed ? 'Opening' : 'Restarting'} ${app.name}…`,
   }[app.state] || (app.group === 'web' ? 'Say what should change on the page you have open. The change stays for that site until you undo it.' : 'Describe it in your own words. Changes stay until you undo them, and come back whenever the app reopens.');
   const canAsk = app.state === 'ready';
   const ideas = canAsk ? (state.suggestions?.[app.id] || []) : [];

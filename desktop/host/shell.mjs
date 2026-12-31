@@ -318,7 +318,7 @@ export class Shell {
     if (status === 'missing') return item.path || item.running ? { state: 'enable', note: 'Couldn’t connect. Reconnect to try again' } : { state: 'missing', note: 'Not found on this computer' };
     if (status === 'blocked') return { state: 'enable', note: 'Couldn’t connect. Reconnect to try again' };
     if (status === 'paused') return { state: 'enable', note: 'Restart to bring changes back' };
-    return { state: 'connecting', note: 'Connecting…' };
+    return { state: 'connecting', ...(info.opening ? { closed: true } : {}), note: 'Connecting…' };
   }
   ideas() {
     const out = {};
@@ -619,7 +619,7 @@ export class Shell {
         id: x.id, name: String(x.name || 'A change'), description: String(x.description || ''), enabled: x.enabled !== false,
         updatedAt: Number(x.updatedAt) || 0, ...(featured.some(f => f.key === x.featuredKey) && { featuredKey: x.featuredKey }),
       })) : [];
-      this.installed.set(id, { status: String(a.status || 'checking'), message: String(a.message || ''), installed: !!a.installed, enabled: !!a.enabled, changes: Number(a.changes) || 0, name: typeof a.name === 'string' ? a.name : null, mods, native: a.native === true });
+      this.installed.set(id, { status: String(a.status || 'checking'), message: String(a.message || ''), installed: !!a.installed, enabled: !!a.enabled, changes: Number(a.changes) || 0, name: typeof a.name === 'string' ? a.name : null, mods, native: a.native === true, opening: a.opening === true });
       this.diffMods(id, mods);
     }
     this.publish(); this.hub.appsChanged().catch(() => {});

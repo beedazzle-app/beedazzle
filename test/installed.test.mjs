@@ -38,6 +38,7 @@ test('Open for an app that turns out to be open leaves it alone; Restart restart
   await f.harness.enable('discord'); assert.equal(f.launches.length, 1);
   const closed = fixture(); closed.setPID(0); await closed.harness.enable('discord', { closed: true });
   assert.equal(closed.launches[0].expectedPID, 0); assert.equal(closed.state.installed.discord.enabled, true);
+  assert.deepEqual([f.harness.info.discord.opening, closed.harness.info.discord.opening], [false, true]);
 });
 test('Mac: quitting stays closed; an ordinary later launch reconnects and restores', async () => {
   const f = fixture({ installed: {} }, 'darwin'); await f.harness.enable('discord'); await f.harness.refresh();

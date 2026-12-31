@@ -464,6 +464,12 @@ test('an app that is closed is opened, not restarted, and one that turns out to 
     assert.deepEqual(slack(), CLOSED);
     await shell.command({ type: 'enable-app', app: 'app:slack', closed: true });
     assert.deepEqual(companion.sent.findLast(m => m.type === 'enable-app'), { type: 'enable-app', app: 'app:slack', name: 'Slack', closed: true });
+    // While it opens it isn't "restarting" either.
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'connecting', enabled: true, opening: true, mods: [] }] }); await tick();
+    assert.deepEqual(slack(), { state: 'connecting', closed: true, note: 'Connecting…' });
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'connecting', enabled: true, opening: false, mods: [] }] }); await tick();
+    assert.equal(slack().closed, undefined);
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'disabled', enabled: false, mods: [] }] }); await tick();
     // Opened between the look and the click: the companion leaves it open and says so.
     companion.emit({ type: 'app-open', app: 'app:slack' }); await tick();
     assert.deepEqual(slack(), OPEN);
