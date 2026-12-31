@@ -52,6 +52,7 @@ the previous copy as a backup and never force-quit anything.
 - An app release is a new version in `desktop/companion.mjs`. beedazzle.app serves the `main-build` downloads from its
   next deploy, and installed copies update themselves from there.
 - An extension release is a new version in `extension/manifest.json` and its zip name in `store/LISTING.md`.
+- Either one also gets an entry on [What's new](https://beedazzle.app/changelog): what people can do now, in a sentence or two.
 
 `main-build` holds the three downloads, their release manifests and `build.json`, which names the commit they were built
 from. It is what the website's deploy takes; people install from beedazzle.app.
