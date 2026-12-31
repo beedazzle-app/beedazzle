@@ -3,14 +3,14 @@
 // started debugging this browser" bar; we detach after a minute of quiet unless a capture is on.
 import { locate, pageStep } from './page-tools.js';
 
-const sessions = new Map(); // tabId -> { network: Map, netOrder: [], console: [], capture: {network, console}, idle }
+const sessions = new Map(); // tabId -> { network: Map, netOrder: [], console: [], capture: {network, console}, idle, used }
 const NET_MAX = 500;
 const CONSOLE_MAX = 500;
 
 function session(tabId) {
   let s = sessions.get(tabId);
   if (!s) {
-    s = { network: new Map(), netOrder: [], console: [], capture: { network: false, console: false }, idle: null, attached: false };
+    s = { network: new Map(), netOrder: [], console: [], capture: { network: false, console: false }, idle: null, attached: false, used: 0 };
     sessions.set(tabId, s);
   }
   return s;
@@ -30,10 +30,15 @@ async function attach(tabId) {
   return s;
 }
 
+const FORGOTTEN_MS = 30 * 60 * 1000;
+/** Whether the debugger is on a tab for somebody: a capture nobody looked at for half an hour was left on. */
+export const debugging = (now) => [...sessions.values()].some((s) => s.attached && now - s.used < FORGOTTEN_MS);
+
 // Detach after 60s without use, unless network or console capture is running.
 function touch(tabId) {
   const s = sessions.get(tabId);
   if (!s) return;
+  s.used = Date.now();
   clearTimeout(s.idle);
   if (s.capture.network || s.capture.console) return;
   s.idle = setTimeout(() => detach(tabId), 60_000);

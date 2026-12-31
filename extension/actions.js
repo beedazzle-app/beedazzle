@@ -7,6 +7,7 @@ import { act, captureTab, consoleLog, networkLog, send as cdpSend } from './cdp.
 import { track } from './analytics.js';
 import { cleanAi } from './ai-jobs.mjs';
 import { aiOffered, aiState, usesAi } from './change-ai.js';
+import { hold } from './self-update.js';
 import { forTab, gardenUpdate, isPackaged, packagedChange, sameChange, sameSite } from './featured-mods.js';
 
 const J = JSON.stringify;
@@ -79,7 +80,8 @@ export async function applyNow(mod, tab) {
 // Puts a change that was just installed, or came from another computer, on the pages that are open. It never
 // reloads a page, which could lose what is being typed into it: what the JavaScript running there can't undo
 // goes at the next load, and until then its new version isn't started beside it.
-export async function showOnOpenPages(before, after) {
+export const showOnOpenPages = (before, after) => hold(() => showOn(before, after));
+async function showOn(before, after) {
   const on = after && after.enabled !== false;
   const was = before && before.enabled !== false;
   if (on && was && before.css === after.css && before.js === after.js && J(before.ai ?? null) === J(after.ai ?? null) && J(before.matches) === J(after.matches)) return;

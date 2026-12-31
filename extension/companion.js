@@ -2,6 +2,7 @@ import { execTool, modsFor, modSummary, activeTab, editable, undoLatest, loaded 
 import { getMods } from './shared.js';
 import { track } from './analytics.js';
 import { MODE_SETTING_KEYS, startMode } from './providers.js';
+import { hold, using } from './self-update.js';
 export const COMPANION = 'http://127.0.0.1:8798';
 const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 async function signed(token, parts) {
@@ -144,19 +145,22 @@ export async function companionLoop({ status, reply, tool, before }) {
       if (startMode(s) !== 'companion' && !left) return;
       if (!s.companionToken) { await status({ mode: 'companion', connected: false, agentListening: false, notice: 'Open the BeeDazzle app on this computer, then click Connect.' }); return; }
       try {
-        const data = await companionFetch('/ext/poll');
-        missed = 0;
-        left = working(data) ? 2 : Math.max(0, left - 1); // once more after the last one, for its answer
-        if (!shared) { shared = true; shareAccount().catch(() => {}); }
-        await status({ mode: 'companion', linked: true, connected: true, agentListening: data.agentReady, busy: data.busy, browserBusy: data.browserBusy, runs: Array.isArray(data.runs) ? data.runs.filter((r) => r?.chat).map((r) => ({ chat: r.chat, started: r.started })) : undefined, agent: data.agent, agents: data.agents || [], notice: data.agentReady ? null : 'Sign in to Claude Code or Codex on this computer, then check again in the BeeDazzle app.' });
-        for (const c of data.commands || []) {
-          if (c.kind === 'reply') { await reply(c.text, !!c.error, c.chat, c.stats); continue; }
-          let result;
-          if (c.name !== '__current_tab') before?.(c);
-          try { result = await (c.name === '__current_tab' ? currentBrowserTarget() : scopedBrowserCall(c)); } catch (e) { result = { content: e.message, isError: true }; }
-          if (c.name !== '__current_tab') result = (await tool(c, result)) ?? result;
-          await companionFetch('/ext/result', { id: c.id, result });
-        }
+        // The app hands its commands over with this answer, so from here until they are done nothing may cut in.
+        await hold(async () => {
+          const data = await companionFetch('/ext/poll');
+          missed = 0;
+          left = working(data) ? 2 : Math.max(0, left - 1); // once more after the last one, for its answer
+          if (!shared) { shared = true; shareAccount().catch(() => {}); }
+          await status({ mode: 'companion', linked: true, connected: true, agentListening: data.agentReady, busy: data.busy, browserBusy: data.browserBusy, runs: Array.isArray(data.runs) ? data.runs.filter((r) => r?.chat).map((r) => ({ chat: r.chat, started: r.started })) : undefined, agent: data.agent, agents: data.agents || [], notice: data.agentReady ? null : 'Sign in to Claude Code or Codex on this computer, then check again in the BeeDazzle app.' });
+          for (const c of data.commands || []) await using(async () => {
+            if (c.kind === 'reply') return void (await reply(c.text, !!c.error, c.chat, c.stats));
+            let result;
+            if (c.name !== '__current_tab') before?.(c);
+            try { result = await (c.name === '__current_tab' ? currentBrowserTarget() : scopedBrowserCall(c)); } catch (e) { result = { content: e.message, isError: true }; }
+            if (c.name !== '__current_tab') result = (await tool(c, result)) ?? result;
+            await companionFetch('/ext/result', { id: c.id, result });
+          });
+        });
       } catch (e) {
         missed += 1;
         if (missed >= 2) await status({ mode: 'companion', connected: false, agentListening: false, notice: e.message });

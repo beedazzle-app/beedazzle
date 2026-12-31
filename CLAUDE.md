@@ -10,7 +10,8 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
 
 ## Layout
 - `extension/`: background.js (connection to the cloud or the local bridge, runs agent tools,
-  keybind menu), pages.js (what content scripts may ask of it: storage is closed to them, so css-runtime.js gets its page's CSS here), sync.js (keeps the same changes in every browser signed in to the account), actions.js (tab, page and mod operations),
+  keybind menu), self-update.js (installs an update of the extension that Chrome has ready, by reloading it, only while nothing of ours is going on: whatever a new feature
+  keeps in memory or in session storage, and a reload would lose, needs a rule there and a line in test/self-update.test.mjs; work in progress is counted with its `hold` and `using`; test/self-update.e2e.mjs has a real Chromium update an installed copy, as root on Linux), pages.js (what content scripts may ask of it: storage is closed to them, so css-runtime.js gets its page's CSS here), sync.js (keeps the same changes in every browser signed in to the account), actions.js (tab, page and mod operations),
   cdp.js (DevTools protocol: real input, screenshots, network/console capture), page-tools.js (functions injected into pages; each must be
   self-contained), palette.js (the Ctrl+Shift+K menu), quickpanel.* (the side panel: one chat about the current site, a model picker with Local models (the
   app's Claude Code/Codex) and Cloud ones (BeeDazzle AI, an own key), the site's changes behind the site name, and dictation through dictate.js; mic.html asks

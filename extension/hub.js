@@ -17,6 +17,7 @@ import { showOnOpenPages, takeOff } from './actions.js';
 import { track } from './analytics.js';
 import { cleanAi } from './ai-jobs.mjs';
 import { forgetAiAllowed, setAiAllowed, usesAi } from './change-ai.js';
+import { hold, used } from './self-update.js';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
 const SITE = 'https://beedazzle.app';
@@ -113,6 +114,7 @@ export async function backToMod() {
 // ---------- installing, from beedazzle.app ----------
 
 let pending = null; // the one install waiting for an answer: { id, request, windowId, resolve, timer }
+export const installing = () => !!pending;
 
 async function hello() {
   const installed = {};
@@ -279,6 +281,7 @@ async function installed(request, how) {
 
 // `asked`: the person answered the install window, which shows what the mod asks AI.
 async function save(request, { asked }) {
+  used();
   const id = `hub-${request.repo_id}`;
   let before, after;
   await navigator.locks.request('beedazzle-mod-edit', async () => {
@@ -377,7 +380,7 @@ async function applyTakeDowns(status) {
     await putMods(mods);
     await registerAll();
   });
-  for (const mod of off) await takeOff(mod).catch(() => {});
+  await hold(async () => { for (const mod of off) await takeOff(mod).catch(() => {}); });
 }
 
 // ---------- sharing a local mod ----------
@@ -421,7 +424,7 @@ const fromSite = (sender) => (sender?.origin ?? originOf(sender?.url)) === SITE;
 
 function onExternal(msg, sender, reply) {
   if (!fromSite(sender)) return false;
-  const answer = (p) => (p.then(reply, (e) => reply(fail('failed', String(e?.message || e)))), true);
+  const answer = (p) => (hold(p).then(reply, (e) => reply(fail('failed', String(e?.message || e)))), true);
   if (msg?.type === 'beedazzle-hub-hello') return answer(hello());
   if (msg?.type === 'beedazzle-signin-check') return answer(signinCheck(msg));
   if (msg?.type === 'beedazzle-scripts-show') return answer(scriptsShow(sender));
@@ -431,7 +434,7 @@ function onExternal(msg, sender, reply) {
 
 function onInternal(msg, sender, reply) {
   if (typeof msg?.type !== 'string' || !msg.type.startsWith('beedazzle-hub-') || !ownPage(sender)) return false;
-  const answer = (p) => (p.then(reply, (e) => reply({ ok: false, error: String(e?.message || e) })), true);
+  const answer = (p) => (hold(p).then(reply, (e) => reply({ ok: false, error: String(e?.message || e) })), true);
   switch (msg.type) {
     case 'beedazzle-hub-request':
       if (!ownPage(sender, '/hub-install.html')) return false;

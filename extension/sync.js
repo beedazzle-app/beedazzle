@@ -10,6 +10,7 @@
 import { getMods, registerAll } from './shared.js';
 import { showOnOpenPages } from './actions.js';
 import { cleanAi } from './ai-jobs.mjs';
+import { hold } from './self-update.js';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
 const TOKEN = /^bd_(desktop|browser)_[A-Za-z0-9]+$/;
@@ -125,7 +126,7 @@ async function run() {
       await chrome.storage.local.set({ modSync: fresh(r.account) });
       continue;
     }
-    const dropped = await take(r, have, Object.keys(s.deleted));
+    const dropped = await hold(take(r, have, Object.keys(s.deleted)));
     if (waiting.size || r.more || r.want?.length || dropped) continue;
     const { modSync } = await chrome.storage.local.get('modSync');
     return tell({ on: true, skipped: Object.keys(modSync.skipped).length });
