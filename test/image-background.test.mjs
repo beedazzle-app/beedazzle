@@ -31,6 +31,22 @@ test('attached image bytes go directly to the renderer and stay out of agent too
   await mods.undo('discord:installed'); assert.equal(mods.list('discord:installed')[0].css, design.css);
   await mods.undo('discord:installed'); assert.deepEqual(mods.list('discord:installed'), []); assert.deepEqual(state.images, {});
 });
+test('a save keeps the background picture and the rest it leaves out', async () => {
+  const { mods, state, calls } = fixture(), app = 'discord:installed';
+  await mods.saveImage(app, { ...design, description: 'My picture', js: 'glow()' }, image);
+  const [first] = mods.list(app), { id } = first;
+  await mods.change(app, 'save_mod', { id, name: 'Mine' });
+  assert.deepEqual({ ...mods.list(app)[0], name: '', updatedAt: 0 }, { ...first, name: '', updatedAt: 0 });
+  assert(calls.at(-1).mods[0].css.includes(data));
+  await mods.undo(app); assert.deepEqual(mods.list(app), [first]);
+  // A new picture keeps the JavaScript; CSS without the picture, or none, lets it go.
+  await mods.saveImage(app, { ...design, id }, image); assert.equal(mods.list(app)[0].js, 'glow()');
+  for (const css of ['p{}', '']) {
+    await mods.change(app, 'save_mod', { id, name: 'Mine', css });
+    const [now] = mods.list(app); assert.deepEqual([now.image, now.css, now.js, now.description], [undefined, css, 'glow()', 'My picture']);
+    await mods.undo(app); assert(mods.list(app)[0].image); assert.equal(Object.keys(state.images).length, 1);
+  }
+});
 test('image changes roll back failed persistence and cannot borrow an arbitrary asset ID', async () => {
   const { mods, state, fail } = fixture(); fail();
   await assert.rejects(mods.saveImage('discord:installed', design, image), /so it was undone/);

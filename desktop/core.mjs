@@ -33,11 +33,18 @@ export const TOOLS = [
   { name: 'delete_mod', description: 'Remove a saved target change.', inputSchema: obj({ id: string }, ['id']) },
 ];
 
+// A revision (id) may leave its code out and keeps what it has, so only who saves it knows whether any is left.
+const NO_CODE = 'Give a name and CSS or JavaScript.';
+const checkSave = ({ id, name, css, js }) => { if (!name.trim() || (!id && !css?.trim() && !js?.trim())) throw new Error(NO_CODE); };
+// What a revision leaves out stays as it was; only "" takes it away. `world` is where its JavaScript runs.
+const STAYS = ['description', 'css', 'js', 'world'];
+const CODE = { css: 'CSS', js: 'JavaScript' };
+
 export function validateTool(name, input, tools = TOOLS) {
   const schema = tools.find(t => t.name === name)?.inputSchema;
   if (!schema) throw new Error('This tool is not available.');
   validateArguments(schema, input);
-  if (name === 'save_mod' && (!input.name.trim() || (!input.css?.trim() && !input.js?.trim()))) throw new Error('Give a name and CSS or JavaScript.');
+  if (name === 'save_mod') checkSave(input);
   return input;
 }
 export function validateArguments(schema, input) {
@@ -135,14 +142,19 @@ export class NativeMods {
   }
   async edit(target, name, input, invoke = this.invoke) {
     const before = structuredClone(this.list(target));
-    let after = structuredClone(before);
+    let after = structuredClone(before), note;
     if (name === 'save_mod') {
       const index = input.id ? after.findIndex(m => m.id === input.id) : -1;
       if (input.id && index < 0) throw new Error('Unknown change.');
-      const retainedImage = index >= 0 && input.css?.includes(IMAGE_MARKER) ? after[index].image : undefined;
-      if (input.css?.includes(IMAGE_MARKER) && !input.image && !retainedImage) throw new Error('Use save_image_background with an attachment to create this background first.');
-      const mod = { ...(retainedImage ? { image: retainedImage } : {}), ...input, id: input.id || randomUUID(), enabled: true, updatedAt: Date.now() };
+      const old = after[index] ?? {}, stays = STAYS.filter(k => input[k] == null && old[k] != null);
+      const whole = { ...input, ...Object.fromEntries(stays.map(k => [k, old[k]])) };
+      if (!whole.css?.trim() && !whole.js?.trim()) throw new Error(NO_CODE);
+      const retainedImage = whole.css?.includes(IMAGE_MARKER) ? old.image : undefined;
+      if (whole.css?.includes(IMAGE_MARKER) && !input.image && !retainedImage) throw new Error('Use save_image_background with an attachment to create this background first.');
+      const mod = { ...(retainedImage ? { image: retainedImage } : {}), ...whole, id: input.id || randomUUID(), enabled: true, updatedAt: Date.now() };
       if (index < 0) after.push(mod); else after[index] = mod;
+      const code = stays.filter(k => CODE[k] && old[k].trim());
+      if (code.length) note = `Kept its ${code.map(k => CODE[k]).join(' and ')}, which you left out. Send ${code.map(k => `${k}: ""`).join(' or ')} to remove it.`;
     } else {
       const mod = after.find(m => m.id === input.id);
       if (!mod) throw new Error('Unknown change.');
@@ -150,7 +162,7 @@ export class NativeMods {
       else mod.enabled = input.enabled;
     }
     await this.commit(target, before, after, false, invoke);
-    return { content: JSON.stringify(after) };
+    return { content: JSON.stringify(after), ...(note ? { note } : {}) };
   }
   async commit(target, before, after, undo = false, invoke = this.invoke) {
     try {
@@ -223,9 +235,10 @@ export async function rpc(message, call, { tools = TOOLS, instructions = 'Only c
         args = rest; about = { summary: summary.slice(0, 120) };
       }
       validateArguments(tool.inputSchema, args);
-      if (name === 'save_mod' && (!args.name.trim() || (!args.css?.trim() && !args.js?.trim()))) throw new Error('Give a name and CSS or JavaScript.');
+      if (name === 'save_mod') checkSave(args);
       const result = await call(name, args, about);
       const content = Array.isArray(result.content) ? result.content : [{ type: 'text', text: String(result.content ?? '') }];
+      if (typeof result.note === 'string') content.push({ type: 'text', text: result.note });
       // A screenshot from the browser comes back as an image the agent can look at.
       const image = result.image;
       if (typeof image?.data === 'string' && /^image\/(jpeg|png|webp)$/.test(image.mimeType)) content.push({ type: 'image', data: image.data, mimeType: image.mimeType });

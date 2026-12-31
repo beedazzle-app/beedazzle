@@ -109,6 +109,19 @@ export async function takeOff(mod) {
   }
 }
 
+// What a save of an existing change leaves out stays as it was; only "" takes code away, and what the code asked of AI with it.
+// `kept`: the code that was left out and is still there.
+const CODE = { css: 'CSS', js: 'JavaScript' };
+function fillIn(input, old) {
+  if (!old) return { input, kept: [] };
+  const gone = typeof input.js === 'string' && !input.js.trim() && input.ai == null;
+  return {
+    input: { ...input, css: input.css ?? old.css, js: input.js ?? old.js, ...(gone ? { ai: [] } : {}) },
+    kept: Object.keys(CODE).filter((k) => input[k] == null && old[k]?.trim()),
+  };
+}
+const keptNote = (kept) => (kept.length ? { kept: `Kept its ${kept.map((k) => CODE[k]).join(' and ')}, which you left out. Send ${kept.map((k) => `${k}: ""`).join(' or ')} to remove it.` } : {});
+
 export async function saveMod(input, tab, options) {
   return navigator.locks.request('beedazzle-mod-edit', () => saveModLocked(input, tab, null, options));
 }
@@ -150,20 +163,23 @@ async function pinned(name, input, target) {
   const refused = (content) => ({ refused: { content, isError: true } });
   const tab = await chrome.tabs.get(target.id).catch(() => null);
   if (!editable(tab) || new URL(tab.url).origin !== new URL(target.url).origin) return refused('The tab has gone to another site since the request. Tell the user, and stop.');
-  const { tab_id, ...args } = input;
-  if (args.id != null && ['save_mod', 'delete_mod'].includes(name) && !(await modsFor(tab)).some((m) => m.id === args.id)) return refused(`No change on this page has id "${args.id}".`);
-  if (name !== 'save_mod') return { tab, args, off: false };
+  const { tab_id, ...sent } = input;
+  const old = sent.id != null && ['save_mod', 'delete_mod'].includes(name) ? (await modsFor(tab)).find((m) => m.id === sent.id) : null;
+  if (old === undefined) return refused(`No change on this page has id "${sent.id}".`);
+  if (name !== 'save_mod') return { tab, args: sent, off: false };
+  // The whole change is checked, with the code it keeps.
+  const { input: args, kept: stays } = fillIn(sent, old);
   // A look that loads nothing goes wherever it was asked for. Code, or CSS that loads something, is for this host.
   const kept = Array.isArray(args.matches) && (args.js?.trim() || callsOut(args.css)) ? hereOnly(args.matches, tab.url) : args.matches;
   if (kept) args.matches = kept;
-  return { tab, args, off: !kept };
+  return { tab, args, off: !kept, stays };
 }
 
 export async function pinnedTool(name, input, target) {
-  const { refused, tab, args, off } = await pinned(name, input, target);
+  const { refused, tab, args, off, stays } = await pinned(name, input, target);
   if (refused) return refused;
   if (name !== 'save_mod') return execTool(name, args, tab);
-  const saved = await saveMod(args, tab, { off });
+  const saved = await saveMod(args, tab, { off, stays });
   if (saved.isError || String(args.matches) === String(input.matches)) return saved;
   return { ...saved, content: J({ ...JSON.parse(saved.content), savedFor: args.matches }) };
 }
@@ -208,10 +224,13 @@ async function remember(before, after) {
   const { modHistory = [] } = await chrome.storage.local.get('modHistory');
   await chrome.storage.local.set({ modHistory: [...modHistory, { before, after }].slice(-30) });
 }
-async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
+// `stays`: the code pinned() filled in already, for the answer.
+async function saveModLocked(sent, tab, addedKey, { off = false, stays = [] } = {}) {
   const mods = await getMods();
-  const existing = input.id ? mods[input.id] : null;
-  if (input.id && !existing) return { content: `No saved mod has id "${input.id}". Leave out id to create a new mod.`, isError: true };
+  const existing = sent.id ? mods[sent.id] : null;
+  if (sent.id && !existing) return { content: `No saved mod has id "${sent.id}". Leave out id to create a new mod.`, isError: true };
+  const { input, kept } = fillIn(sent, existing);
+  const note = keptNote([...stays, ...kept]);
   if (!input.name?.trim() || !Array.isArray(input.matches) || !input.matches.length) return { content: 'A name and at least one site match are required.', isError: true };
   // The desktop's existing save_mod command sends the first-party source
   // without a key. Keep the same provenance and avoid double installation.
@@ -268,7 +287,7 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
     await remember(existing, mod);
     changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
     await firstSaved(mod, mods);
-    return { content: J({ id: mod.id, saved: true, on: false, ranOnCurrentTab: false, note: 'Saved, switched off: it runs code on other sites than this one, so the user turns it on. Tell them to check it and press its switch in the BeeDazzle panel, or save it for this site only.' }) };
+    return { content: J({ id: mod.id, saved: true, on: false, ranOnCurrentTab: false, ...note, note: 'Saved, switched off: it runs code on other sites than this one, so the user turns it on. Tell them to check it and press its switch in the BeeDazzle panel, or save it for this site only.' }) };
   }
   if (addedKey && (!here || !isCurrentSite(await activeTab(), tab, addedKey)))
     return { isError: true, content: 'The selected tab changed. Open the site menu and try again.' };
@@ -284,7 +303,7 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
     await remember(existing, mod);
     changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
     await firstSaved(mod, mods);
-    return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: false, note: 'The tab does not match these patterns, so nothing changed on it yet.' }) };
+    return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: false, ...note, note: 'The tab does not match these patterns, so nothing changed on it yet.' }) };
   }
   const errors = await applyNow(mod, tab);
   if (errors.length) {
@@ -296,7 +315,7 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
   await remember(existing, mod);
   changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
   await firstSaved(mod, mods);
-  return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: true, errors: [], ...(await aiNote(mod)) }) };
+  return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: true, errors: [], ...note, ...(await aiNote(mod)) }) };
 }
 
 // What the agent should know about a change that uses AI: until the person allows it, askAI answers null.

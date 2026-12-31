@@ -63,6 +63,27 @@ test('generic MCP has arbitrary reconstruction, world selection, interaction, sc
   assert.equal(screenshot.result.content[0].type, 'image');
 });
 
+test('a second save by a connected agent keeps what it leaves out; "" takes it away; Undo takes back one save', async () => {
+  const app = 'notion', target = app + ':installed', state = { mods: {}, history: {} };
+  const mods = new NativeMods(state, async () => {}, async () => ({ content: 'ok' }));
+  const tool = async (name, args) => (await rpc(message('tools/call', { name, arguments: { app, ...args } }), (n, a) => appCall({ info: {} }, mods, n, a), { tools: CONNECTED_TOOLS })).result;
+  const whole = { description: 'Roomy', css: 'a{}', js: 'glow()', world: 'main' }, js = 'Kept its JavaScript, which you left out. Send js: "" to remove it.', css = 'Kept its CSS, which you left out. Send css: "" to remove it.';
+  for (const [sent, left, kept] of [
+    [{ css: 'b{}' }, { css: 'b{}' }, js], [{ css: 'b{}', js: '' }, { css: 'b{}', js: '' }], [{ js: '' }, { js: '' }, css], [{ js: 'dim()' }, { js: 'dim()' }, css], [{ css: '', js: 'dim()' }, { css: '', js: 'dim()' }], [{ css: '' }, { css: '' }, js],
+    [{ css: 'b{}', js: 'dim()', world: 'isolated' }, { css: 'b{}', js: 'dim()', world: 'isolated' }], [{ description: '' }, { description: '' }, 'Kept its CSS and JavaScript, which you left out. Send css: "" or js: "" to remove it.'],
+  ]) {
+    state.mods = {}; state.history = {};
+    await tool('save_mod', { name: 'X', ...whole }); const [before] = structuredClone(mods.list(target));
+    const said = await tool('save_mod', { id: before.id, name: 'X', ...sent }); assert(!said.isError, said.content[0].text);
+    const [now] = mods.list(target);
+    assert.deepEqual({ description: now.description, css: now.css, js: now.js, world: now.world }, { ...whole, ...left }, JSON.stringify(sent)); assert.equal(said.content[1]?.text, kept);
+    await tool('undo'); assert.deepEqual(mods.list(target), [before]); await tool('undo'); assert.deepEqual(mods.list(target), []);
+  }
+  const fresh = await tool('save_mod', { name: 'New', css: 'a{}' }); assert.equal(fresh.content.length, 1); const [{ id, ...made }] = mods.list(target); assert.equal(made.js, undefined);
+  assert((await tool('save_mod', { id, name: 'New', css: '' })).isError); assert((await tool('save_mod', { name: 'None' })).isError); assert.equal(mods.list(target)[0].css, 'a{}');
+  await tool('undo'); assert.deepEqual(mods.list(target), []);
+});
+
 test('stdio proxy forwards protocol messages with authentication, no redirects, and no console output', async () => {
   const credential = { token: 'a'.repeat(64), url: AGENT_URL }; let captured;
   const result = await forward(message('tools/list'), credential, async (url, options) => { captured = { url, options }; return { ok: true, status: 200, json: async () => ({ result: 'yes' }) }; });

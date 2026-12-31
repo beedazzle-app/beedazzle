@@ -103,7 +103,8 @@ export function validateToolInput(name, input) {
         return '"matches" must be a non-empty array of match patterns';
       }
       if (!optionalString('id') || !optionalString('css') || !optionalString('js') || !optionalString('description')) return '"id", "description", "css" and "js" must be strings when given';
-      if (!input.css?.trim() && !input.js?.trim()) return 'give "css", "js", or both';
+      // A revision may leave out both: it keeps the code it has (actions.js).
+      if (!input.id && !input.css?.trim() && !input.js?.trim()) return 'give "css", "js", or both';
       return cleanAi(input.ai).error ?? null;
     case 'delete_mod':
       if (typeof input.id !== 'string' || !input.id) return '"id" must be a non-empty string';
