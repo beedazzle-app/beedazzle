@@ -1,8 +1,6 @@
-# Test BeeDazzle 0.13.2
+# Test BeeDazzle by hand
 
-## New: shared engines and mappings
-
-Start with [the engine guide](../desktop/SHARED-ENGINES.md) to test an unfamiliar app. Built-in agents use local subscription sign-ins, reject API-key fallbacks and run until finished or stopped.
+To test an app nobody has tried yet, start with [the engine guide](../desktop/SHARED-ENGINES.md).
 
 ## The first change, with BeeDazzle AI
 
@@ -14,13 +12,13 @@ Nothing else is needed: no app, no key, no switch in Chrome. A change that needs
 
 ## The side toggle
 
-Quit the previous BeeDazzle, open this build, and switch to an app. Click its bee tab and use **What do you want to change?**. There is one request box: type your change and optionally use **Attach files**, drag/drop or paste files copied in Finder. [Attachment limits and supported previews](../desktop/ATTACHMENTS.md).
+Quit any other copy of BeeDazzle, open this build, and switch to an app. Click its bee tab and use **What do you want to change?**. There is one request box: type your change and optionally use **Attach files**, drag/drop or paste files copied in Finder. [Attachment limits and supported previews](../desktop/ATTACHMENTS.md).
 
 For Chrome, requests now change the current website through the connected extension, which Chrome keeps up to date from the Chrome Web Store. If it is not connected, the popup asks you to connect; it does not open a separate BeeDazzle app window.
 
 Select a signed-in Codex/Claude Code agent, enable the target and click **Make the change** for automatic requests. Runs have **no elapsed-time limit**, and you can Stop at any time. Other connected agents receive queued requests while they actively poll BeeDazzle. Cocoa/SwiftUI apps use exposed native controls and actual appearance settings. Side-toggle requests do not create overlay windows, and arbitrary native background colours are unsupported when the app exposes no corresponding setting.
 
-## Accessibility after upgrading to 0.13.2
+## Accessibility on a Mac, after an update
 
 Quit the old BeeDazzle and open the new build. Open Notes and its bee popup. It should say **Accessibility: granted to this copy**. If it says **not granted**, use **Show this app** to identify the running copy. In **System Settings → Privacy & Security → Accessibility**, remove the old BeeDazzle entry, add this exact app using **+**, and enable it. Quit and reopen BeeDazzle, then use **Recheck**. Do not grant permissions to Notes, Node or an agent as a substitute. The host BeeDazzle app performs Accessibility calls.
 
@@ -30,9 +28,9 @@ For a harmless native check, ask **“Inspect Notes and tell me whether its Sear
 
 ## Uploaded background image
 
-Quit the older BeeDazzle and open 0.13.2. In Discord’s bee popup, attach the original image and ask **“Make this image the background. Keep text readable.”** The agent now has a direct image tool, so it only passes the file ID and short styling instructions. The popup shows reading/applying/checking progress instead of only “Working”. Saved images return after reopening; Undo restores the previous appearance. No overall agent timeout was added.
+In Discord’s bee popup, attach the original image and ask **“Make this image the background. Keep text readable.”** The agent now has a direct image tool, so it only passes the file ID and short styling instructions. The popup shows reading/applying/checking progress instead of only “Working”. Saved images return after reopening; Undo restores the previous appearance. No overall agent timeout was added.
 
-## Browser: target setup under two minutes
+## Browser
 
 Prerequisites: Chrome 135+ and a signed-in Claude Code or Codex CLI. Installing/signing in to an agent for the first time is additional setup. Your subscription's normal usage limits apply.
 
@@ -72,5 +70,3 @@ For an offline test, expand **Browser extension & testing → Open local reconst
 | Installed app never connects | Finish signing in in the official app, then Reconnect. The app must expose a local renderer endpoint. Versions that block it show a blocker; BeeDazzle does not patch their binaries. |
 | App declined to quit | Finish any save or confirmation, quit it yourself, then Reconnect. BeeDazzle does not force-quit it. |
 | Agent errors or runs out of usage | The error is shown directly. Check the agent itself, or pick BeeDazzle AI in the panel's model picker. |
-
-The two-minute target has not yet been timed with a new user. Offline tests and native compilation pass. The automated renderer test exercises an isolated fixture, not a signed-in Discord/Notion account. The final real-app/agent acceptance test still needs to be performed on the user’s Mac.

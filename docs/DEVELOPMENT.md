@@ -15,8 +15,13 @@ so they are safe to run beside it.
 
 For the extension, open `chrome://extensions`, turn on Developer mode and load the `extension/` folder.
 
-`node test/visual/capture.mjs` takes the README's screenshots of the menu and the app's window (start `dev:window`
-first).
+`node test/visual/capture.mjs` photographs the menu and the app's window on demo data into `dist/look` (start
+`dev:window` first).
+
+The README's pictures (`docs/screenshots`) have the look of the Chrome Web Store's, which `store/LISTING.md` describes.
+Everything in them is real: real sites and apps, with the change's own code running. Never put a made-up page or demo
+data in their place. `desktop-apps` is Visual Studio Code with the mod Terribly sorry, and its row in app 0.22.0's
+window. When the panel changes, take `bee-cat-at-work` again. The README's last line credits what is in them.
 
 ## Build the app
 
