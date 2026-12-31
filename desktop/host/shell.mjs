@@ -640,6 +640,8 @@ export class Shell {
       return;
     }
     for (const id of gone) this.edit(app, m => m.role === 'change' && m.mod === id ? { ...m, undone: true } : null);
+    // Saved and removed again within one request: there is nothing to show for it.
+    if (gone.length && this.held.has(app)) this.held.set(app, this.held.get(app).filter(m => !gone.includes(m.mod)));
     const cards = fresh.map(m => ({ role: 'change', title: m.name, detail: m.description, mod: m.id }));
     if (!cards.length) return;
     if (this.asking.has(app)) this.held.set(app, [...(this.held.get(app) || []), ...cards]);

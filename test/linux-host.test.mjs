@@ -503,7 +503,8 @@ test('a request: the chosen model goes along, progress shows as working, the ans
     assert.deepEqual(shell.view().runs[0].handoff, { agent: 'Claude Code', model: 'Opus 5.5', effort: 'High' });
     assert.equal(shell.view().runs[1].handoff, undefined);
     assert.deepEqual(shell.view().runs[0].steps, [{ what: 'Looked for things on Slack’s screen', detail: '.huddle', ok: true, ms: 40 }, { what: 'Looked inside Slack', ok: null, ms: 0 }]);
-    // The saved change can land before the answer; it still shows after it.
+    // The saved change can land before the answer; it still shows after it. One that is removed again meanwhile doesn't.
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'ready', enabled: true, changes: 1, mods: [{ id: 'm0', name: 'Old', updatedAt: 1 }, { id: 'm2', name: 'First try', updatedAt: 4 }] }] });
     companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'ready', enabled: true, changes: 1, mods: [{ id: 'm0', name: 'Old', updatedAt: 1 }, { id: 'm1', name: 'Hide Huddles', description: 'The headphones button', updatedAt: 5 }] }] });
     companion.emit({ type: 'reply', target: 'app:slack', text: 'Hidden.', steps: [step, { what: 'Looked inside Slack', ok: false, error: 'Window reloading', ms: 9 }] });
     companion.emit({ type: 'status', agents: [{ name: 'claude', installed: true, ready: true }], selectedAgent: 'claude', busy: false });

@@ -652,7 +652,7 @@ function renderThread(app, another) {
     const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
     const lastChange = chat.find(m => m.id === state.lastChange?.[current]);
     // A finished answer that could already be read as it was written just stays.
-    const items = chat.length ? (boxMode ? lastExchange(chat) : chat).map(m => { const node = message(m, app, m === lastChange); if (!fresh && !seen.has(m.id) && !(m.role === 'bee' && $('live-answer'))) node.classList.add('enter'); seen.add(m.id); if (m.role === 'you') node.dataset.at = m.at; return node; }) : loading ? [] : [welcome(app, another)];
+    const items = chat.length ? oneRowEach(boxMode ? lastExchange(chat) : chat).map(m => { const node = message(m, app, m === lastChange); if (!fresh && !seen.has(m.id) && !(m.role === 'bee' && $('live-answer'))) node.classList.add('enter'); seen.add(m.id); if (m.role === 'you') node.dataset.at = m.at; return node; }) : loading ? [] : [welcome(app, another)];
     // The working card stays where it is, so that its cat and words don't start again.
     const kept = (!fresh || (card.open && cardKey === `${current}|${chatId}`)) && $('working');
     if (kept) { while (kept.previousSibling) kept.previousSibling.remove(); kept.before(...items); }
@@ -778,6 +778,19 @@ function offerFor(m) {
   const offers = offersFor(m.action, { signedIn: !!state.account?.signedIn, plans: !!state.credits?.plans });
   return offers.length ? el('div', { class: 'offers' }, ...offers.map((o, i) => el('button', { class: 'button small' + (i ? ' quiet' : ''), type: 'button', text: o.text,
     onclick: () => o.command === 'account-link' ? askToSignIn(true) : act(o.command) }))) : null;
+}
+// An AI often saves a change several times while it works on it. Under one answer that is one row: the newest save that
+// isn't undone, so Undo goes back a save at a time in the same row.
+function oneRowEach(chat) {
+  const rows = new Map(); // answer and change -> the save its row shows
+  let answer = 0;
+  for (const [i, m] of chat.entries()) {
+    if (m.role !== 'change') { answer = i; continue; }
+    const key = `${answer}|${m.mod || m.id}`, shown = rows.get(key);
+    if (!shown || !m.undone || shown.undone) rows.set(key, m);
+  }
+  const shown = new Set(rows.values());
+  return chat.filter(m => m.role !== 'change' || shown.has(m));
 }
 function message(m, app, undoable) {
   if (m.role === 'error' && m.text === 'Request cancelled.') return el('div', { class: 'msg note', text: 'Stopped.' });

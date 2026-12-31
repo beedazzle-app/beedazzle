@@ -111,6 +111,20 @@ test('the window itself', { skip: !chromium && 'needs Playwright' }, async t => 
     await page.locator('.trace-head').click(); await page.getByText('Checked the connection').waitFor();
     const shown = await read(page); for (const word of ['≈ $0.031', '4.2k tokens', 'runtime_status', 'TypeError', 'go()']) assert(shown.includes(word), word);
   });
+  await t.test('a change saved several times in one request is one row, and Undo goes back a save at a time', async () => {
+    const { page, discord, shell } = await open({}); const mod = shell.view().mods.discord[0], save = (id, title, of = mod.id) => ({ id, role: 'change', title, detail: '', mod: of, at: 3 });
+    shell.chats = { discord: [{ id: 'c1', at: 1, updated: 2, messages: [{ id: 'y', role: 'you', text: 'Darker', at: 1 }, { id: 'b', role: 'bee', text: 'Done.', at: 2 },
+      save('s1', 'Dark'), save('s2', 'Darker'), save('o', 'Other', 'gone'), save('s3', 'Darkest'), { id: 'y2', role: 'you', text: 'Bluer', at: 4 }, { id: 'b2', role: 'bee', text: 'Done.', at: 5 }, { ...save('s4', 'Blue'), at: 6 }] }] };
+    const undo = id => { shell.edit('discord', m => m.id === id ? { ...m, undone: true } : null); shell.publish(); };
+    const rows = () => page.locator('#thread .change').evaluateAll(all => all.map(r => [r.querySelector('strong').textContent, !!r.querySelector('.mod-switch'), !!r.querySelector('.button'), r.classList.contains('undone')]));
+    const settle = title => page.locator('#thread .change strong', { hasText: new RegExp(`^${title}$`) }).waitFor();
+    shell.publish(); await discord(); await settle('Darkest');
+    assert.deepEqual(await rows(), [['Other', false, false, false], ['Darkest', true, false, false], ['Blue', true, true, false]]);
+    undo('s4'); await page.locator('#thread .change.undone').waitFor();
+    assert.deepEqual(await rows(), [['Other', false, false, false], ['Darkest', true, true, false], ['Blue', false, false, true]]);
+    undo('s3'); await settle('Darker'); undo('s2'); await settle('Dark');
+    assert.deepEqual((await rows())[0], ['Dark', true, false, false]);
+  });
   await t.test('a new person adds BeeDazzle to Chrome from the home page', async () => {
     const { page, sent } = await open({ ai: 'free' });
     await page.getByRole('button', { name: 'Add BeeDazzle to Chrome' }).click(); assert(sent.includes('open-extension-store'));
