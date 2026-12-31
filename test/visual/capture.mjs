@@ -1,8 +1,9 @@
-// Takes the README's screenshots with headless Chrome over the DevTools protocol, at 2x.
+// Photographs the menu and the app's window on made-up data, to look at them after a change: headless Chrome over the
+// DevTools protocol, at 2x. Not for the README: its pictures show real sites and apps (docs/DEVELOPMENT.md).
 //   node test/visual/capture.mjs [window-url] [web-url]
 // Serves the repo itself for the extension pages. The app's window needs its demo (npm run dev:window, default
 // http://127.0.0.1:8797/start). The picture of the website
-// (landing) is taken only when given its address on demo data. Output: docs/screenshots/*.png
+// (landing) is taken only when given its address on demo data. Output: dist/look/*.png
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -11,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const outDir = path.join(root, 'docs/screenshots');
+const outDir = path.join(root, 'dist/look');
 const WINDOW = process.argv[2] || 'http://127.0.0.1:8797/start';
 const WEB = process.argv[3];
 fs.mkdirSync(outDir, { recursive: true });
@@ -68,7 +69,7 @@ async function shot(name, url, { width = 1280, height = 760, scheme = 'light', w
   if (before) await before();
   const { data } = await send('Page.captureScreenshot', { format: 'png' });
   fs.writeFileSync(path.join(outDir, `${name}.png`), Buffer.from(data, 'base64'));
-  console.log(`saved docs/screenshots/${name}.png`);
+  console.log(`saved dist/look/${name}.png`);
 }
 
 const type = async (text) => send('Input.insertText', { text });

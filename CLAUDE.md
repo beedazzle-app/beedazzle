@@ -103,5 +103,7 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
   extension from the Chrome Web Store: a change reaches them only after its `--store` zip is uploaded and passes review.
 - Every push to main builds and tests the three apps and puts their downloads in the `main-build` release, which the
   website's deploy takes. Merging here doesn't change what beedazzle.app serves until that deploy runs.
+- A release that people can notice also gets an entry on beedazzle.app/changelog, "What's new". It is written in the
+  website's repo, whose CLAUDE.md says how; an extension version shows there once the Chrome Web Store has published it.
 - Keep personal data out of the repo: no real emails, names, addresses or page content in code, tests,
   fixtures or screenshots (use example.com and documentation IP ranges).

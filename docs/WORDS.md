@@ -61,6 +61,7 @@ This is about what people read. Code, the API, storage keys, tool names and anal
 | A conversation | a **chat** ("New chat", "Recent chats", "Delete chat") | thread, conversation, session | panel, app |
 | Asking | **Ask for a change**, "Describe a change", "What do you want to change?" | prompt, query, command | panel, app, menu |
 | The dashboard's pages | **Home, Setup, Sites, Activity, Security, Connect, Settings, Usage, Plan** | Overview, Account, Billing | everywhere a link names them |
+| The page that says what came out and when | **What's new** (its address is /changelog) | Changelog, release notes, changes | the website's footer, Setup |
 | Usage analytics | **Share usage analytics** | telemetry, tracking, metrics | Settings, panel's bee menu, Advanced settings, app Settings |
 
 Style: short sentences, no jargon a non-programmer would trip on, sentence case for buttons and titles, curly quotes
