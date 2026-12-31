@@ -56,7 +56,7 @@ try {
 
   const page = await fetch(base + '/');
   check(page.status === 200 && /script-src 'self'/.test(page.headers.get('content-security-policy') || '') && (await page.text()).includes('app.js'), 'the window page loads with its CSP');
-  for (const asset of ['/app.js', '/style.css', '/icon.png', '/fonts/fraunces.woff2', '/fonts/inter.woff2']) check((await fetch(base + asset)).status === 200, `serves ${asset}`);
+  for (const asset of ['/app.js', '/beedazzle-ai.js', '/work.js', '/work-card.js', '/cats/work-thinking.svg', '/style.css', '/icon.png', '/fonts/fraunces.woff2', '/fonts/inter.woff2']) check((await fetch(base + asset)).status === 200, `serves ${asset}`);
   const foreignHost = await new Promise((resolve) => {
     import('node:http').then(({ default: http }) => http.get({ host: '127.0.0.1', port: ready.port, path: '/', headers: { host: 'example.com' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', () => resolve(0)));
   });

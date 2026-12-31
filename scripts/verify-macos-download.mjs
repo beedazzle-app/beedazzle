@@ -7,8 +7,8 @@ const directory = path.resolve(process.argv[2] ?? path.join(import.meta.dirname,
 const manifest = JSON.parse(await fs.readFile(path.join(directory, 'macos-release.json'), 'utf8').catch(() => {
   throw Error('Stage the Mac download first: npm run build:macos, then node scripts/stage-macos-download.mjs.');
 }));
-if (manifest.version !== '0.21.1' || manifest.architecture !== 'arm64' || manifest.file !== 'BeeDazzle-macOS-0.21.1-arm64.zip' || !/^[a-f0-9]{64}$/.test(manifest.sha256) || typeof manifest.notarized !== 'boolean') {
-  throw Error('Unexpected Mac release manifest; the website expects the tested 0.21.1 Apple Silicon preview.');
+if (manifest.version !== '0.22.0' || manifest.architecture !== 'arm64' || manifest.file !== 'BeeDazzle-macOS-0.22.0-arm64.zip' || !/^[a-f0-9]{64}$/.test(manifest.sha256) || typeof manifest.notarized !== 'boolean') {
+  throw Error('Unexpected Mac release manifest; the website expects the tested 0.22.0 Apple Silicon preview.');
 }
 if (process.env.BEEDAZZLE_RELEASE_MODE === 'notarized' && !manifest.notarized) throw Error('A notarized release was requested, but the download is still an unnotarized preview.');
 const bytes = await fs.readFile(path.join(directory, manifest.file));

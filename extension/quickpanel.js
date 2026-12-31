@@ -9,9 +9,11 @@ import { userScriptsOn, openChat, forgetChat } from './shared.js';
 import { Dictation } from './dictate.js';
 import { renderMarkdown } from './markdown.js';
 import { track, analyticsOn, setAnalytics } from './analytics.js';
-import { PROVIDERS, API_SETTING_KEYS, apiSettings, beedazzleModels, addKeyUrl, startMode } from './providers.js';
+import { PROVIDERS, API_SETTING_KEYS, MODE_SETTING_KEYS, apiSettings, beedazzleModels, usableModel, addKeyUrl, planUrl, startMode } from './providers.js';
 import { ideasFor } from './ideas.js';
-import { aiAnswersText, loadBalance, creditsText, outOfCredits } from './credits.js';
+import { aiAnswersText, loadBalance, creditsText, outOfCredits, plansOn, usedUpText } from './credits.js';
+import { WorkCard, catSrc } from './work-card.js';
+import { phaseOf, startWork } from './work.js';
 import { aiState, setAiAllowed, usesAi } from './change-ai.js';
 
 const $ = (id) => document.getElementById(id);
@@ -19,10 +21,10 @@ const DEFAULT_API = 'https://api.beedazzle.app';
 // The app sends each agent's models, the model picked for it and the thinking level (resolved there,
 // so High unless another was picked). An older app sends neither: each agent is then one row.
 const AGENT_LABELS = { claude: 'Claude Code', codex: 'Codex' };
-const MODES = ['companion', 'cloud', 'local', 'api'];
 const ICON = {
   check: '<svg viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></svg>',
   cross: '<svg viewBox="0 0 16 16"><path d="m4.5 4.5 7 7m0-7-7 7"/></svg>',
+  waits: '<svg viewBox="0 0 16 16"><path d="M4.5 8h7"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg>',
   laptop: '<svg class="place" viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="7" rx="1.2"/><path d="M1.5 12.8h13"/></svg>',
   cloud: '<svg class="place" viewBox="0 0 16 16"><path d="M4.6 12.5h6.6a2.8 2.8 0 0 0 .5-5.55 3.9 3.9 0 0 0-7.5-.85A3.25 3.25 0 0 0 4.6 12.5Z"/></svg>',
@@ -42,14 +44,18 @@ let ai = {}; // API mode's provider, model and sign-in (providers.js apiSettings
 let balance = null; // BeeDazzle's AI credits (credits.js)
 let appAgents = {}; // the app's agents as last reported (background.js), for when it's closed or not in use
 let linked = false; // this browser is linked to the account, for agents that connect through it
-const ui = { open: new Set(), busySince: 0, pairCode: null, connecting: false, opening: false, dictation: null, waitingForMic: false, micAfterSignIn: false, pick: null, tab: 'local', drawn: '', jump: false, sending: false, scripts: userScriptsOn(), openedScripts: false };
+const ui = { open: new Set(), busySince: 0, pairCode: null, connecting: false, opening: false, dictation: null, waitingForMic: false, micAfterSignIn: false, pick: null, tab: 'local', drawn: '', jump: false, sending: false, scripts: userScriptsOn(), openedScripts: false, waiting: '', stopping: '' };
 
 const hostOf = (tab) => (editable(tab) && /^https?:/.test(tab?.url) ? new URL(tab.url).hostname.replace(/^www\./, '') : null);
 const site = () => hostOf(current) || '';
 // The request working in a chat: the app runs each chat's on its own. (An older app reports one
 // request at a time, as busy.)
 const runOf = (id) => (Array.isArray(status.runs) ? status.runs.find((r) => r.chat === id) : status.busy && status.browserBusy !== false && run.chat === id ? { chat: id, started: run.started } : null);
-const workingHere = () => !!chatId && !!runOf(chatId);
+// What each request is doing (background.js, working.js): it is there for as long as the request runs. The background's
+// list of requests can say a moment longer that one runs: what ended counts.
+const works = {}, ended = {}; // chat -> its state; chat -> { at, ok }
+const working = (id) => !!works[id] || (!!runOf(id) && !((runOf(id).started || 0) <= ended[id]?.at));
+const workingHere = () => !!chatId && working(chatId);
 // API mode with BeeDazzle's own AI, which the BeeDazzle sign-in pays for.
 const beeAI = () => status.mode === 'api' && ai.provider === 'beedazzle';
 const showError = (e) => { $('error').textContent = e ? String(e.message || e) : ''; };
@@ -64,11 +70,11 @@ async function refresh() {
   current = await activeTab();
   const [session, local] = await Promise.all([
     chrome.storage.session.get(['bridgeStatus', 'account', 'runChat', 'runStarted', 'syncState']),
-    chrome.storage.local.get(['accountToken', 'cloudToken', 'companionToken', 'chats', 'siteChats', 'brain', 'appAgents', ...API_SETTING_KEYS]),
+    chrome.storage.local.get(['accountToken', 'chats', 'siteChats', 'appAgents', ...MODE_SETTING_KEYS, ...API_SETTING_KEYS]),
   ]);
   ai = apiSettings(local);
   // A model picked just now counts at once: the background catches up in a moment.
-  status = { ...session.bridgeStatus, mode: MODES.includes(local.brain) ? local.brain : startMode(local) };
+  status = { ...session.bridgeStatus, mode: startMode(local) };
   appAgents = local.appAgents || {};
   linked = !!local.cloudToken;
   applyPick();
@@ -80,8 +86,12 @@ async function refresh() {
   signedIn = !!local.accountToken;
   paired = !!local.companionToken;
   renderSync(signedIn || !!local.cloudToken, session.syncState || {});
+  // A message that waited for the sign-in: the background sends it now, so it leaves the box.
+  if (signedIn && ui.waiting) {
+    if ($('prompt').value.trim() === ui.waiting) { $('prompt').value = ''; grow(); }
+    ui.waiting = '';
+  }
   // The mic asked to sign in first: once the sign-in lands, it carries on into dictation.
-  if (signedIn && ui.sendAfterSignIn) { ui.sendAfterSignIn = false; send().catch(showError); }
   if (signedIn && ui.micAfterSignIn) { ui.micAfterSignIn = false; toggleMic().catch(showError); }
   if (status.busy && !ui.busySince) ui.busySince = Date.now();
   if (!status.busy) ui.busySince = 0;
@@ -95,7 +105,7 @@ async function refresh() {
   if (!$('site-menu').hidden) await renderMods();
 }
 
-const showBalance = () => ai.token && loadBalance().then((b) => { if (JSON.stringify(b) !== JSON.stringify(balance)) { balance = b; renderDock(); } }).catch(() => {});
+const showBalance = () => ai.token && loadBalance().then((b) => { if (JSON.stringify(b) !== JSON.stringify(balance)) { balance = b; renderDock(); renderThread(); } }).catch(() => {});
 
 // ---------- header ----------
 
@@ -247,10 +257,19 @@ async function renderMods() {
 
 // ---------- the conversation ----------
 
+// The steps of the request that runs, which the card has: those since what was asked, and since each message sent into it.
+function cardSteps() {
+  if (!card.open || !card.work) return [];
+  let asks = card.work.said + 1;
+  const from = log.findLastIndex((e) => e.type === 'user' && !--asks);
+  return log.slice(from + 1).filter((e) => e.type === 'tool');
+}
+
 // Tool calls between two messages fold into one row, like a trace.
 function groups() {
-  const items = [];
+  const items = [], inCard = new Set(cardSteps());
   for (const e of log) {
+    if (inCard.has(e)) continue;
     if (e.type === 'tool') {
       const last = items.at(-1);
       if (last?.type === 'tools') last.entries.push(e);
@@ -270,60 +289,89 @@ function toolGroup(g) {
   head.setAttribute('aria-expanded', String(open));
   head.innerHTML = running ? '<span class="spin"></span>' : ICON.chev;
   const n = g.entries.length;
-  head.append(el('span', 'text', running ? running.text : `${n} step${n === 1 ? "" : "s"}`));
+  head.append(el('span', 'text', running ? running.text : `${n} step${n === 1 ? '' : 's'}`));
   if (failed) head.append(el('span', 'failed', `· ${failed} failed`));
-  head.addEventListener('click', () => { ui.open.has(g.id) ? ui.open.delete(g.id) : ui.open.add(g.id); renderThread(true); });
+  head.addEventListener('click', () => { pinned = false; ui.open.has(g.id) ? ui.open.delete(g.id) : ui.open.add(g.id); renderThread(true); });
   box.append(head);
-  if (open) {
-    const list = el('ul');
-    for (const e of g.entries) {
-      const li = el('li', e.state || 'done');
-      // A step with something to show (what it was given, why it failed) opens to show it.
-      const more = e.error || e.detail, key = `tool:${e.id}`, shown = ui.open.has(key);
-      const row = el(more ? 'button' : 'div', 'step');
-      if (more) {
-        row.type = 'button';
-        row.setAttribute('aria-expanded', String(shown));
-        row.addEventListener('click', () => { ui.open.has(key) ? ui.open.delete(key) : ui.open.add(key); renderThread(true); });
-      }
-      if (e.state === 'working') row.append(el('span', 'spin'));
-      else row.insertAdjacentHTML('beforeend', e.state === 'error' ? ICON.cross : ICON.check);
-      row.append(el('span', null, e.text));
-      li.append(row);
-      if (more && shown) {
-        if (e.error) li.append(el('p', 'step-error', e.error));
-        if (e.detail) li.append(el('pre', 'step-detail', e.detail));
-      }
-      list.append(li);
-    }
-    box.append(list);
-  }
+  if (open) box.append(stepList(g.entries));
   return box;
 }
 
+function stepList(entries) {
+  const list = el('ul');
+  for (const e of entries) {
+    const li = el('li', e.state || 'done');
+    // A step with something to show (what it was given, why it failed) opens to show it.
+    const more = e.error || e.detail, key = `tool:${e.id}`, shown = ui.open.has(key);
+    const row = el(more ? 'button' : 'div', 'step');
+    if (more) {
+      row.type = 'button';
+      row.setAttribute('aria-expanded', String(shown));
+      row.addEventListener('click', () => { ui.open.has(key) ? ui.open.delete(key) : ui.open.add(key); renderThread(true); card.drawSteps(); });
+    }
+    if (e.state === 'working') row.append(el('span', 'spin'));
+    else row.insertAdjacentHTML('beforeend', e.state === 'error' ? ICON.cross : e.state === 'waits' ? ICON.waits : ICON.check);
+    row.append(el('span', null, e.text));
+    li.append(row);
+    if (more && shown) {
+      if (e.error) li.append(el('p', 'step-error', e.error));
+      if (e.detail) li.append(el('pre', 'step-detail', e.detail));
+    }
+    list.append(li);
+  }
+  return list;
+}
+
 function renderThread(force = false) {
-  const key = JSON.stringify([chatId, log, [...ui.open]]);
+  const key = JSON.stringify([chatId, log, [...ui.open], plansOn(balance), cardSteps().length]);
   const thread = $('thread');
   if (!force && key === ui.drawn) return renderWorking();
   ui.drawn = key;
-  const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 48;
   const nodes = [];
   for (const item of groups()) {
     if (item.type === 'tools') { nodes.push(toolGroup(item)); continue; }
     const kind = item.type === 'user' ? 'user' : item.type === 'reply' ? 'reply' : 'notice';
     const msg = el('div', `msg ${kind}${item.action ? ' alert' : ''}`, kind === 'reply' ? null : item.text);
     if (kind === 'reply') msg.append(renderMarkdown(item.text));
-    if (item.action) msg.append(offer(item.action));
+    if (item.action) {
+      const ask = el('div', 'ask', item.text), cat = el('img', 'cat');
+      cat.src = catSrc('work-needs-you');
+      cat.alt = '';
+      ask.append(...offers(item.action));
+      msg.classList.add('asks');
+      msg.replaceChildren(cat, ask);
+    }
+    msg.dataset.at = kind === 'user' ? /^user-(\d+)/.exec(item.id)?.[1] ?? '' : '';
     nodes.push(msg);
   }
   $('log').replaceChildren(...nodes);
   renderWorking();
-  if ((atBottom && !force) || ui.jump) thread.scrollTop = thread.scrollHeight;
-  ui.jump = false;
+  toEnd();
 }
 
-// What a BeeDazzle AI error offers (providers.js errorAction): signing in again, or the dashboard page
-// where people add their own key once the free credits are gone.
+// Stays at the end of the conversation while it grows, if that is where the person is.
+let pinned = true;
+$('thread').addEventListener('scroll', () => { const t = $('thread'); pinned = t.scrollHeight - t.scrollTop - t.clientHeight < 48; });
+function toEnd() {
+  if (pinned || ui.jump) $('thread').scrollTo({ top: $('thread').scrollHeight, behavior: 'instant' });
+  ui.jump = false;
+}
+new ResizeObserver(toEnd).observe($('log'));
+new ResizeObserver(toEnd).observe($('thread'));
+
+// The answer as it is written, where it will be: before what was sent since it began. (Read out once it is whole.)
+const live = el('div', 'msg reply');
+live.setAttribute('aria-live', 'off');
+function renderAnswer() {
+  const { answer = '', answerAt = 0 } = works[chatId] ?? {}, text = answer.trim();
+  if (!text || log.slice(-4).some((e) => e.type === 'reply' && e.text === text)) return void live.remove();
+  if (live.dataset.text !== text) { live.replaceChildren(renderMarkdown(text)); live.dataset.text = text; }
+  const next = [...$('log').children].find((m) => m !== live && +m.dataset.at > answerAt) ?? null;
+  if (!live.isConnected || live.nextElementSibling !== next) $('log').insertBefore(live, next);
+}
+
+// What a note offers (providers.js errorAction). Credits used up: a plan while those are on, then a key of their own.
+const offers = (action, cls) => (action === 'add-key' && plansOn(balance) ? [el('div', 'offers')].map((box) => (box.append(offer('plan', cls), offer('add-key', 'go')), box)) : [offer(action, cls)]);
 function offer(action, cls = 'small') {
   if (action === 'sign-in') {
     const button = el('button', cls, 'Sign in');
@@ -335,14 +383,15 @@ function offer(action, cls = 'small') {
   if (action === 'scripts') {
     const button = el('button', cls, 'Show me the switch');
     button.type = 'button';
-    button.addEventListener('click', () => $('scripts').click());
+    button.addEventListener('click', showScripts);
     return button;
   }
-  const link = el('a', cls, 'Add your own key');
-  link.href = addKeyUrl(ai.api);
+  const plan = action === 'plan';
+  const link = el('a', cls, plan ? 'See plans' : 'Add your own key');
+  link.href = plan ? planUrl(ai.api) : addKeyUrl(ai.api);
   link.target = '_blank';
   link.rel = 'noreferrer';
-  link.addEventListener('click', () => track('add_own_key_clicked', { from: 'panel' }));
+  link.addEventListener('click', () => track(plan ? 'see_plans_clicked' : 'add_own_key_clicked', { from: 'panel' }));
   return link;
 }
 
@@ -361,7 +410,7 @@ function chatRow(chat, removable) {
   const row = el('div', `chat${chat.id === chatId ? ' on' : ''}`);
   const open = el('button', 'open');
   open.type = 'button';
-  open.append(el('span', 'title', chat.title), el('span', 'meta', [chat.host, runOf(chat.id) ? 'working…' : ago(chat.at)].filter(Boolean).join(' · ')));
+  open.append(el('span', 'title', chat.title), el('span', 'meta', [chat.host, working(chat.id) ? 'working…' : ago(chat.at)].filter(Boolean).join(' · ')));
   open.addEventListener('click', () => {
     closeMenus();
     showError('');
@@ -390,14 +439,19 @@ function renderChats() {
   $('recent-list').replaceChildren(...recent.map((c) => chatRow(c, false)));
 }
 
-// With nothing asked yet: a few things to ask for on this site. One click asks.
+// With nothing asked yet, BeeDazzle AI has a few things to ask for on this site. One click asks. (People who
+// use the app, a key of their own or a linked agent have the chat they know.) On Chrome's page with the switch
+// a change waits for, it says which one.
 let ideasDrawn = '';
+const switchOpen = () => ui.openedScripts && !!status.needScripts && !ui.scripts && !site();
 function renderIdeas() {
-  const host = site(), list = host ? ideasFor(host) : [];
-  const key = JSON.stringify([host, list]);
+  const host = site(), bee = beeAI(), signingIn = !signedIn && !!account.linking, list = host && bee && !signingIn ? ideasFor(host) : [];
+  const title = switchOpen() ? 'Turn on Allow User Scripts' : !bee || signingIn ? '' : host ? 'What do you want to change?' : 'Open a website to change it';
+  const key = JSON.stringify([title, list]);
   if (key === ideasDrawn) return;
   ideasDrawn = key;
-  $('ask-title').textContent = host ? 'What do you want to change?' : 'Open a website to change it';
+  $('ask-title').hidden = !title;
+  $('ask-title').textContent = title;
   $('ideas').replaceChildren(...list.map((text) => {
     const b = el('button', 'idea', text);
     b.type = 'button';
@@ -406,20 +460,33 @@ function renderIdeas() {
   }));
 }
 
-const clock = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
-
-// The clock counts from when the request was sent, so closing and reopening the panel keeps it.
+// The card while a request runs. Its clock counts from when the request was sent, so closing and reopening the panel keeps it.
+const card = new WorkCard($('work'), {
+  steps: (list) => { const at = list.scrollTop; list.replaceChildren(stepList(cardSteps())); list.scrollTop = at; },
+  folded: () => { renderThread(true); renderDock(); },
+});
+new ResizeObserver(toEnd).observe($('work'));
+let cardChat = '';
 function renderWorking() {
   const here = workingHere();
   // A message waiting for the app to open shows that, until the app takes it.
   const opening = !here && ui.sending && !!status.opening;
-  $('working').hidden = !here && !opening;
-  $('working-text').textContent = opening ? 'Opening the BeeDazzle app' : 'Working';
-  $('elapsed').textContent = here ? clock(Math.max(0, Math.round((Date.now() - (runOf(chatId).started || ui.busySince)) / 1000))) : '';
-  $('empty').hidden = $('log').childElementCount > 0 || here || opening;
+  if (card.open && cardChat !== chatId) card.hide(); // another chat: its own card, or none, and nothing plays
+  if (here || opening) {
+    if (card.over) card.again(); // it began while the last one was still saying goodbye
+    const opened = !card.open;
+    cardChat = chatId;
+    const step = log.findLast((e) => e.type === 'tool' && e.state === 'working');
+    const work = works[chatId] ?? { ...startWork(runOf(chatId)?.started || card.work?.started || Date.now(), 'thinking'), ...(step ? phaseOf(step.tool) : {}) };
+    card.show({ work, words: opening ? 'Opening the BeeDazzle app' : '', steps: cardSteps().length });
+    if (opened) return renderThread(true); // its steps move into it
+  } else if (card.open && !card.over) card.end(!!ended[chatId]?.ok);
+  else card.tick();
+  renderAnswer();
+  $('empty').hidden = $('log').childElementCount > 0 || card.open;
   renderIdeas();
 }
-setInterval(() => { if (status.busy || status.runs?.length || status.opening) renderWorking(); }, 1000);
+setInterval(() => { if (card.open || status.opening) renderWorking(); }, 250);
 
 // ---------- setup, notes and the composer ----------
 
@@ -450,14 +517,16 @@ function renderDock() {
   // The app row is the app's setup; every mode needs User Scripts for JavaScript mods. With the app the
   // account is only for dictation, so its row shows while a sign-in the mic started is waiting for approval.
   // Chrome's switch is asked for when a change needs it, not before.
-  const needScripts = !ui.scripts && !!status.needScripts;
+  // The chat it was asked in has a card with the way there.
+  const needScripts = !ui.scripts && !!status.needScripts && !switchOpen() && !log.some((e) => e.action === 'scripts');
   $('setup').hidden = !needScripts && (!companion || app || canOpen) && !account.linking && !signInForAI && !offerAI;
   $('row-scripts').hidden = !needScripts;
   $('row-bee').hidden = !offerAI;
   $('row-account').hidden = !signInForAI && (!companion || signedIn || !account.linking);
   $('row-app').hidden = !companion;
   $('row-account').classList.toggle('done', signedIn);
-  $('account-label').textContent = signedIn ? 'Signed in' : account.linking ? `Approve ${account.linking.code} on beedazzle.app` : 'BeeDazzle account';
+  // The website knows a sign-in from this extension by itself; the code is for when it has to ask.
+  $('account-label').replaceChildren(...(signedIn ? ['Signed in'] : account.linking ? ['Finish signing in ', el('span', 'code', account.linking.code)] : ['BeeDazzle account']));
   $('sign-in').textContent = account.linking ? 'Reopen' : 'Sign in';
   $('row-app').classList.toggle('done', app || canOpen);
   const label = $('app-label');
@@ -472,20 +541,15 @@ function renderDock() {
   const here = workingHere();
   // BeeDazzle's free credits for this model are gone: a key of their own, added on the dashboard, carries
   // on. (Not again right under the chat's own note saying so.)
-  const usedUp = beeAI() && !!ai.token && outOfCredits(balance, ai.model) && log.at(-1)?.action !== 'add-key';
+  const usedUp = beeAI() && !!ai.token && outOfCredits(balance, beeModel()) && !['add-key', 'own-key'].includes(log.at(-1)?.action);
   const hint = account.notice || (app && !status.agentListening ? status.notice || 'Sign in to Claude Code or Codex on this computer.' : !companion && !ready ? notReady(mode) : '')
-    || (usedUp ? (balance.credits.granted ? 'Your free credits are used up.' : 'BeeDazzle AI’s free credits have all been given out.') : '');
-  $('hint').replaceChildren(hint, ...(usedUp && !account.notice ? [' ', offer('add-key', 'go')] : []));
+    || (usedUp ? usedUpText(balance) : '');
+  $('hint').replaceChildren(hint, ...(usedUp && !account.notice ? [' ', ...(plansOn(balance) ? [offer('plan', 'go'), ' '] : []), offer('add-key', 'go')] : []));
   $('hint').hidden = !hint;
 
-  $('prompt').placeholder = host ? `What do you want to change on ${host}?` : 'Open a website to change it';
-  // Working here: with nothing typed the button stops the agent; with a message it stops the agent
-  // and sends the message instead.
-  const typed = !!$('prompt').value.trim(), stop = here && !typed;
-  $('send').classList.toggle('busy', stop);
-  $('send').title = stop ? 'Stop' : here ? 'Stop and send' : 'Send';
-  $('send').setAttribute('aria-label', $('send').title);
-  $('send').disabled = !stop && (ui.sending || !host || !typed || !ready);
+  $('prompt').placeholder = here ? 'Add something or change your mind' : host ? 'What do you want to change?' : 'Open a website to change it';
+  $('stop').hidden = !here || ui.stopping === chatId;
+  $('send').disabled = ui.sending || !host || !$('prompt').value.trim() || !ready;
 
   renderPicker();
   if (!$('agent-menu').hidden) renderModels();
@@ -516,6 +580,11 @@ function thinking() {
   const levels = (a?.ready && modelOf(a)?.efforts) || [];
   return { a, levels, at: levels.findIndex((l) => l.id === a?.effort) };
 }
+const beeModel = () => usableModel(balance, ai.models.beedazzle);
+// Free credits run on Auto alone: the server's list then holds nothing else (and a newcomer starts on them).
+const autoOnly = () => (ai.token ? balance?.models?.length === 1 : onlyBee());
+// BeeDazzle AI is all there is: no app, key of their own or linked agent to switch to.
+const onlyBee = () => beeAI() && !paired && !linked && !agentList().length && !Object.values(ai.keys).some(Boolean);
 const labelOf = (id) => beedazzleModels(balance).find((m) => m.id === id)?.label || id;
 
 // The model in use: where it runs, its name, and a quiet word after it (the thinking level, or the credits left).
@@ -528,9 +597,9 @@ function inUse() {
   if (status.mode === 'local') return { place: 'local', name: 'Your agent', from: 'Local bridge' };
   if (status.mode === 'cloud') return { place: 'cloud', name: 'Your agent', from: 'BeeDazzle account' };
   // The credits show when they run low; Usage and the picker's list always have them.
-  const low = balance?.credits?.granted && balance.credits.left_usd < 1;
-  const extra = beeAI() ? (ai.token && low ? creditsText(balance, ai.model) : '') : 'your own key';
-  return { place: 'cloud', name: labelOf(ai.model), from: beeAI() ? 'BeeDazzle AI' : PROVIDERS[ai.provider].name, extra, said: extra };
+  const low = balance?.credits?.granted && balance.credits.left_usd > 0 && balance.credits.left_usd < 1;
+  const extra = beeAI() ? (ai.token && low ? creditsText(balance, beeModel()) : '') : 'your own key';
+  return { place: 'cloud', name: labelOf(beeAI() ? beeModel() : ai.model), from: beeAI() ? 'BeeDazzle AI' : PROVIDERS[ai.provider].name, extra, said: extra };
 }
 // The button: where the model runs, its name and the quiet word ("Opus 5.5 · High"), wrapping rather than cut off.
 function renderPicker() {
@@ -580,9 +649,9 @@ function localModels() {
 }
 
 function cloudModels() {
-  const bee = ai.models.beedazzle || PROVIDERS.beedazzle.fallbackModel;
+  const bee = beeModel();
   const out = balance?.available === false;
-  const groups = [group('BeeDazzle AI', ai.token ? creditsText(balance, '') : 'Sign in to use', beedazzleModels(balance).map((m) => ({
+  const groups = [group('BeeDazzle AI', ai.token ? creditsText(balance, '') : 'Sign in to use', beedazzleModels(balance).filter((m) => ai.token || !autoOnly() || m.auto).map((m) => ({
     key: `bee:${m.id}`, label: m.label, note: m.via === 'own_key' ? 'Your own key' : m.auto ? 'Picks for you' : '', on: beeAI() && m.id === bee, off: out && m.via !== 'own_key', pick: () => useCloud('beedazzle', m.id),
   })))];
   const keys = Object.keys(PROVIDERS).filter((p) => p !== 'beedazzle' && ai.keys[p]);
@@ -633,14 +702,23 @@ function renderModels(force = false) {
   const stop = rows.find((r) => r.getAttribute('aria-checked') === 'true') || rows[0];
   if (stop) stop.tabIndex = 0;
 
-  // Without the app there is nothing local to pick: one quiet row leads to it.
-  const simple = !paired && !agentList().length;
-  if (simple) {
-    const own = el('a', 'item own', 'Use Claude Code or Codex');
-    own.href = 'connect-app.html';
-    own.target = '_blank';
-    models.append(own);
+  // With BeeDazzle AI alone there is nothing local to pick, so no tabs: a quiet row leads to an agent of their own.
+  // On free credits two more lead to other models: a key of their own, and the plans while those are on.
+  const simple = onlyBee(), ways = [];
+  if (simple) ways.push(['Use Claude Code or Codex', 'connect-app.html']);
+  if (ui.tab === 'cloud' && autoOnly()) {
+    if (!Object.values(ai.keys).some(Boolean)) ways.push(['Use your own key', addKeyUrl(ai.api), 'add_own_key_clicked']);
+    if (plansOn(balance)) ways.push(['More models', planUrl(ai.api), 'see_plans_clicked']);
   }
+  ways.forEach(([label, href, event], i) => {
+    const way = el('a', `item own${i ? '' : ' first'}`, label);
+    way.href = href;
+    way.target = '_blank';
+    way.tabIndex = -1;
+    way.setAttribute('role', 'menuitem');
+    if (event) way.addEventListener('click', () => track(event, { from: 'panel' }));
+    models.append(way);
+  });
   const parts = simple ? [models] : [tabs, models];
   const { a, levels, at } = thinking();
   if (ui.tab === 'local' && levels.length) {
@@ -817,6 +895,8 @@ document.addEventListener('click', () => closeMenus());
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   const open = MENUS.find(([, menu]) => !$(menu).hidden);
+  // Nothing open and nothing typed: it stops the work.
+  if (!open && !e.isComposing && !ui.dictation && !$('prompt').value.trim()) return void stopHere().catch(showError);
   if (!open) return;
   const inside = $(open[1]).contains(document.activeElement);
   closeMenus();
@@ -865,16 +945,21 @@ $('connect').addEventListener('click', async () => {
 });
 
 // Opens BeeDazzle's Details page in chrome://extensions, where the switch is.
-$('scripts').addEventListener('click', () => {
+function showScripts() {
   ui.openedScripts = true;
-  chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}` }).catch(showError);
+  chrome.runtime.sendMessage({ type: 'beedazzle-show-scripts' }).catch(showError);
   renderDock();
-});
+}
+$('scripts').addEventListener('click', showScripts);
 // BeeDazzle's own AI, offered while there is no app to use; the model picker switches back.
 $('use-bee').addEventListener('click', () => { track('use_beedazzle_ai_clicked'); useCloud('beedazzle'); });
 
 // The switch has no event: look every couple of seconds while it's off.
-setInterval(() => { if (userScriptsOn() !== ui.scripts) renderDock(); }, 2000);
+setInterval(() => {
+  if (userScriptsOn() === ui.scripts) return;
+  renderDock();
+  chrome.runtime.sendMessage({ type: 'beedazzle-kick' }).catch(() => {}); // what waited for it carries on
+}, 2000);
 
 $('new-chat').addEventListener('click', () => {
   showError('');
@@ -884,21 +969,22 @@ $('new-chat').addEventListener('click', () => {
 
 $('undo').addEventListener('click', () => undoLatest(current).then((r) => { if (r.isError) throw new Error(r.content); return refresh(); }).catch(showError));
 
-// Sent while the agent works on this chat: it stops, then gets this message.
+// Sent while the AI works on this chat: it gets this in the middle of its work (background.js sendChat).
 async function send() {
   const text = $('prompt').value.trim();
   if (!text || ui.sending) return;
-  // The first message signs in; it is sent once that is done.
-  if (beeAI() && !ai.token) { ui.sendAfterSignIn = true; return signInOrOut().catch((e) => { ui.sendAfterSignIn = false; throw e; }); }
   if (ui.dictation) { ui.dictation.h.onText = null; ui.dictation.stop(); }
   showError('');
   ui.sending = true;
+  ui.jump = true;
   $('prompt').value = '';
   grow();
   renderDock();
   try {
     const r = await chrome.runtime.sendMessage({ type: 'beedazzle-chat', text, tabId: current.id, interrupt: workingHere() });
     if (!r?.ok) throw new Error(r?.error || 'The request didn’t start.');
+    // BeeDazzle AI signs in first; the message stays in the box until it is sent.
+    if (r.signIn && !signedIn) { ui.waiting = text; $('prompt').value = text; grow(); }
   } catch (e) {
     if (!$('prompt').value.trim()) { $('prompt').value = text; grow(); }
     throw e;
@@ -909,11 +995,29 @@ async function send() {
 }
 $('composer').addEventListener('submit', (e) => {
   e.preventDefault();
-  // The app stops its own requests; a cloud model's run in the background.
-  const stop = () => ((runOf(chatId).via || status.mode) === 'api' ? chrome.runtime.sendMessage({ type: 'beedazzle-stop', chat: chatId }) : companionFetch('/ext/cancel', { chat: chatId }));
-  if (workingHere() && !$('prompt').value.trim()) stop().catch(showError);
-  else send().catch(showError);
+  if (!$('send').disabled) send().catch(showError);
 });
+// The card says at once that it stopped; the app stops its own requests, a cloud model's run in the background.
+async function stopHere() {
+  if (!workingHere() || ui.stopping === chatId) return;
+  const chat = (ui.stopping = chatId);
+  card.stop();
+  renderDock();
+  $('prompt').focus();
+  try {
+    if ((runOf(chat)?.via || status.mode) === 'api') await chrome.runtime.sendMessage({ type: 'beedazzle-stop', chat });
+    else await companionFetch('/ext/cancel', { chat });
+    for (let i = 0; i < 50 && working(chat); i++) await new Promise((r) => setTimeout(r, 100));
+    if (working(chat) && chat === chatId) card.goOn();
+  } catch (e) {
+    if (chat === chatId) card.goOn();
+    throw e;
+  } finally {
+    ui.stopping = '';
+    renderDock();
+  }
+}
+$('stop').addEventListener('click', () => stopHere().catch(showError));
 $('prompt').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault();
@@ -980,7 +1084,26 @@ $('mic').addEventListener('click', () => toggleMic().catch(showError));
 // ---------- wiring ----------
 
 // The analytics queue (analytics.js) changes often and shows nothing here.
-chrome.storage.onChanged.addListener((changes) => { if (Object.keys(changes).some((k) => !/^(analytics|aiAnswers|aiCounts|aiAsked)/.test(k))) refresh().catch(showError); });
+// Nor is all of it read again when only a request's state moved on, up to four times a second.
+function takeWork(changes) {
+  let here = false;
+  for (const [key, { oldValue, newValue }] of Object.entries(changes)) {
+    const chat = key.startsWith('work:') && key.slice(5);
+    if (!chat) continue;
+    if (newValue) works[chat] = newValue;
+    else { delete works[chat]; ended[chat] = { at: Date.now(), ok: !!oldValue?.ok }; }
+    here ||= chat === chatId;
+  }
+  if (here) { renderWorking(); renderDock(); }
+}
+chrome.storage.session.get(null).then((all) => {
+  for (const [key, work] of Object.entries(all)) if (key.startsWith('work:')) works[key.slice(5)] ??= work;
+  renderThread(true);
+}).catch(showError);
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session') takeWork(changes);
+  if (Object.keys(changes).some((k) => !/^(analytics|aiAnswers|aiCounts|aiAsked|work:|preview:)/.test(k))) refresh().catch(showError);
+});
 chrome.tabs.onActivated.addListener(() => refresh().catch(showError));
 chrome.tabs.onUpdated.addListener((id, info) => { if (id === current?.id && (info.url || info.status === 'complete' || info.favIconUrl)) refresh().catch(showError); });
 chrome.runtime.sendMessage({ type: 'beedazzle-kick' }).catch(() => {});
@@ -989,7 +1112,7 @@ chrome.runtime.sendMessage({ type: 'beedazzle-kick' }).catch(() => {});
 (function present() {
   try { chrome.runtime.connect({ name: 'panel' }).onDisconnect.addListener(() => setTimeout(present, 1000)); } catch {}
 })();
-refresh().then(() => { $('thread').scrollTop = $('thread').scrollHeight; $('prompt').focus(); }).catch(showError);
+refresh().then(() => { ui.jump = true; toEnd(); $('prompt').focus(); }).catch(showError);
 analyticsOn().then((on) => { $('analytics').checked = on; });
 $('analytics').addEventListener('change', () => setAnalytics($('analytics').checked).catch(showError));
 track('panel_opened', { view: 'chat' });

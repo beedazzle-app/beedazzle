@@ -835,13 +835,13 @@ export function createAdapter(options = {}) {
       for (const app of Object.keys(APPS)) {
         if (apps.has(app)) continue;
         const install = await locate(app); // installed, without a Start menu shortcut
-        if (install) items.push({ id: app, name: install.name, icon: null, engine: 'electron', path: install.root, running: !!images?.has(install.image.toLowerCase()) });
+        if (install) items.push({ id: app, name: install.name, icon: null, engine: 'electron', path: install.root, running: images ? images.has(install.image.toLowerCase()) : null });
       }
       const rows = await mapLimit([...apps], 8, async ([id, item]) => {
         const install = await locate(id);
         if (!install) return null;
         const native = isAppId(id) ? await nativeRow({ ...item, exe: install.exe }) : null, game = isAppId(id) ? await gameOf({ ...item, exe: install.exe }) : null;
-        return { id, name: item.name, icon: item.icon, engine: item.engine, path: install.root, running: !!images?.has(install.image.toLowerCase()), ...(native ? { native } : {}), ...(game ? { refused: game.message } : {}) };
+        return { id, name: item.name, icon: item.icon, engine: item.engine, path: install.root, running: images ? images.has(install.image.toLowerCase()) : null, ...(native ? { native } : {}), ...(game ? { refused: game.message } : {}) };
       });
       items.push(...rows.filter(Boolean));
       return items.sort(byName);

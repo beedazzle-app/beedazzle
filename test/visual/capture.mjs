@@ -1,8 +1,8 @@
-// Takes the README's and the store listing's screenshots with headless Chrome over the DevTools protocol, at 2x.
+// Takes the README's screenshots with headless Chrome over the DevTools protocol, at 2x.
 //   node test/visual/capture.mjs [window-url] [web-url]
 // Serves the repo itself for the extension pages. The app's window needs its demo (npm run dev:window, default
-// http://127.0.0.1:8797/start). The pictures of the website (landing, and the store's setup, sites and activity)
-// are taken only when given its address on demo data. Output: docs/screenshots/*.png
+// http://127.0.0.1:8797/start). The picture of the website
+// (landing) is taken only when given its address on demo data. Output: docs/screenshots/*.png
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -90,9 +90,6 @@ try {
   else console.log(`skipped the app's window: nothing at ${WINDOW} (start npm run dev:window)`);
   if (WEB && await up(WEB)) {
     await shot('landing', WEB, { width: 1440, height: 900, wait: 2500 });
-    // The store's pictures (store/art.html).
-    await shot('setup', `${WEB}/dashboard/setup?fresh`);
-    for (const view of ['sites', 'activity']) await shot(view, `${WEB}/dashboard/${view}`);
   } else console.log(WEB ? `skipped the website: nothing at ${WEB}` : 'skipped the website: no address given');
 } finally {
   ws.close();

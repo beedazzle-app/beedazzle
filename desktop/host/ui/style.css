@@ -288,6 +288,10 @@ button.group-title[aria-expanded=false] svg { transform: rotate(-90deg); }
 .msg.bee.error p { color: var(--red); }
 .msg.bee a { color: inherit; text-decoration: underline; text-decoration-color: var(--honey-ring); text-decoration-thickness: 2px; text-underline-offset: 3px; }
 .msg.bee a:hover { text-decoration-color: var(--ink); }
+.model-trigger:disabled { opacity: 1; }
+.model-trigger:disabled svg { display: none; }
+.msg.bee .offers { display: flex; flex-wrap: wrap; gap: 6px; grid-column: 2; }
+.home-add { margin: 0; text-align: center; font-size: 13px; }
 .msg.bee strong { font-weight: 600; }
 .msg.note { align-self: center; font-size: 12px; color: var(--ink-3); }
 
@@ -306,19 +310,80 @@ button.group-title[aria-expanded=false] svg { transform: rotate(-90deg); }
 .change .mod-switch { margin: 0 4px; }
 .change.undone strong { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--ink-3); }
 
-/* Working: Beautiful UI's thinking state, with the bee crew in place of its sparkle. */
-.working { display: flex; flex-direction: column; margin-top: 16px; }
-/* Pinned to the bottom of the thread while the agent works: the step running now, its clock, tokens so far. */
-.working .top { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0 -8px; padding: 8px; background: linear-gradient(to top, var(--surface) 72%, transparent); }
-.working .top .now { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--ink-2); }
-.working .top .spent { margin-left: auto; padding-left: 8px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.crew { width: 26px; height: 26px; margin: -3px; background: url('/cat-bee.png') center / contain no-repeat; animation: crew-bob 1.4s ease-in-out infinite; flex: none; }
-@keyframes crew-bob { 50% { transform: translateY(-2px) rotate(-6deg); } }
+/* Working: the card at the end of the chat, drawn by the extension's own extension/work-card.js, in the colors of its
+   work-card.css. Here the cat is at the left. Its room is the same from start to finish. */
+.working { display: flex; flex-direction: column; container: working / inline-size; }
+#live-trace:not(:empty) { margin-top: 16px; }
+.work {
+  --block: light-dark(#eceae2, #3a3a36); --quiet: color-mix(in srgb, var(--ink) 86%, var(--block));
+  position: relative; flex: none; margin-top: 16px; padding: 12px 18px 12px 14px; border-radius: 16px; overflow: hidden; background: var(--block); color: var(--ink); transition: background-color 400ms;
+}
+.work.at-once { transition: none; }
+.work.folding { padding-block: 0; }
+.work[data-block=honey] { --block: light-dark(#ffd739, #7d5a06); }
+.work[data-block=dusk] { --block: light-dark(#f6bd8d, #7d4720); }
+.work[data-block=sky] { --block: light-dark(#b1cff5, #28528c); }
+.work[data-block=leaf] { --block: light-dark(#bfdea6, #33663c); }
+.work[data-block=rose] { --block: light-dark(#f7b3b6, #83404f); }
+.work[data-block=lilac] { --block: light-dark(#cfc5f7, #51469a); }
+.work-main { display: grid; grid-template: 88px 36px / 120px minmax(0, 1fr); column-gap: 18px; }
+.work-cat { position: relative; grid-row: 1 / 3; align-self: center; width: 120px; height: 120px; }
+.work-cat img { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 160ms; }
+.work-cat img.on { opacity: 1; }
+.work.unseen .work-cat img { display: none; } /* nobody sees the window: the cat rests (work-card.js) */
+.work-say { margin-top: 22px; transition: transform 350ms ease-in-out; }
+/* Nothing under the words: they stand in the middle. */
+.work:not(:has(.work-title p)):is(.no-comb, :not(:has(.comb g))) .work-say { transform: translateY(26px); }
+.work-words { margin: 0; font: 600 18px/24px var(--serif); letter-spacing: -.01em; }
+.work-words .shimmer {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font: inherit;
+  background-image: linear-gradient(90deg, var(--ink) 35%, color-mix(in srgb, var(--ink) 45%, var(--block)) 50%, var(--ink) 65%);
+}
+.work-title { position: relative; height: 36px; margin-top: 3px; }
+.work-title p { position: absolute; inset: 0; margin: 0; font-size: 13px; line-height: 18px; color: var(--quiet); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.comb { align-self: end; width: 233px; max-width: 100%; height: 30.3px; overflow: visible; }
+.no-comb .comb { visibility: hidden; }
+.comb path { transform-box: fill-box; transform-origin: center; stroke: light-dark(#1c1c12, #f3f1e8b0); stroke-width: 1.2; stroke-linejoin: round; }
+.comb .line { fill: none; stroke-opacity: .5; }
+.comb .fill { fill: transparent; }
+.comb .fill:not([style]), .comb .fill[style*="transparent"] { stroke: none; }
+.work-steps, .work-time { position: absolute; top: 10px; z-index: 1; font-size: 12px; line-height: 20px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+.work-time { right: 16px; }
+.work-steps { left: 146px; padding: 0 6px; border-radius: var(--chip); }
+.work-steps:hover, .work-steps[aria-expanded=true] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.work-list { max-height: 240px; margin-top: 12px; padding: 8px 12px; overflow-y: auto; border-radius: 10px; background: var(--surface); }
+.work-list .trace-steps { display: block; margin: 0; padding: 0; border: 0; }
+/* A tall window has the room for a big one. */
+@media (min-height: 700px) {
+  @container working (min-width: 461px) {
+    .work { padding: 18px 20px; }
+    .work-main { grid-template: 136px 48px / 190px minmax(0, 1fr); column-gap: 24px; }
+    .work-cat { width: 190px; height: 190px; }
+    .work-say { margin-top: 34px; }
+    .work:not(:has(.work-title p)):is(.no-comb, :not(:has(.comb g))) .work-say { transform: translateY(40px); }
+    .work-words { font-size: 24px; line-height: 30px; }
+    .work-title { height: 44px; margin-top: 4px; }
+    .work-title p { font-size: 15.5px; line-height: 22px; }
+    .comb { width: min(326px, 100%); height: auto; aspect-ratio: 233 / 30.3; }
+    .work-steps { left: 228px; }
+  }
+}
+/* The bee's box, and a narrow window. */
+@container working (max-width: 460px) {
+  .work { padding: 10px 14px; }
+  .work-main { grid-template-columns: 72px minmax(0, 1fr); column-gap: 12px; }
+  .work-cat { width: 72px; height: 72px; }
+  .work-steps { left: 92px; }
+}
+/* A refusal that asks for something, with the cat that asks. */
+.msg.bee:has(> .asks-cat) { grid-template-columns: 56px 1fr; column-gap: 12px; }
+.msg.bee .asks-cat { grid-row: 1 / 3; width: 56px; height: 56px; margin: 0; border-radius: 0; }
+.msg.bee .asks-cat + p { align-self: center; }
+
 .shimmer {
   font-size: 13px; font-weight: 500; color: transparent; background: linear-gradient(90deg, var(--ink-3) 35%, var(--ink) 50%, var(--ink-3) 65%) 0 0 / 200% 100%;
   -webkit-background-clip: text; background-clip: text; animation: shimmer-text 1.6s linear infinite;
 }
-.working .top time { font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
 /* What the agent did: one quiet line that opens into its steps; a step with details opens too. */
 .trace { container: trace / inline-size; margin: 14px 0 0 30px; max-width: 600px; }
@@ -418,6 +483,9 @@ button.said-text:hover { background: var(--hover); }
 .welcome { display: grid; justify-items: center; text-align: center; gap: 12px; padding: 10vh 0 16px; }
 .welcome h2 { font-size: 26px; line-height: 1.15; letter-spacing: -.02em; max-width: 22ch; margin-top: 4px; }
 .welcome p { max-width: 46ch; color: var(--ink-2); font-size: 14px; line-height: 1.55; }
+.sign-in .code { font: 600 22px/1 ui-monospace, monospace; letter-spacing: .1em; color: var(--ink); padding: 4px 0; }
+.sign-in .link { font-size: 13px; color: var(--ink-2); margin-top: 6px; }
+.home-empty .actions .app-icon { width: 18px; height: 18px; font-size: 10px; border-radius: 5px; }
 .welcome .actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
 
 /* ---------- composer: Beautiful UI's prompt bar, tall ---------- */
@@ -460,6 +528,7 @@ button.said-text:hover { background: var(--hover); }
 .tool:has(input:disabled), .tool:disabled { opacity: .4; cursor: default; background: none; color: var(--ink-3); transform: none; }
 .tool svg { width: 16px; height: 16px; stroke-width: 1.8; }
 .model-trigger {
+  white-space: nowrap;
   display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 6px 0 8px; border-radius: var(--control);
   font-size: 12px; font-weight: 500; color: var(--ink-2); transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out);
 }
@@ -492,9 +561,9 @@ button.said-text:hover { background: var(--hover); }
 .send.finishing svg { display: none; }
 .send.finishing .send-wait { display: inline-flex; align-items: center; gap: 6px; }
 .send-wait i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid rgb(0 0 0 / .2); border-top-color: var(--honey-ink); animation: spin 800ms linear infinite; }
-.send.stop { background: var(--ink); color: var(--surface); box-shadow: none; }
-.send.stop:hover { background: var(--ink-2); }
-.send.stop svg { fill: currentColor; stroke: none; width: 14px; height: 14px; }
+.stop { display: inline-flex; align-items: center; gap: 3px; flex: none; height: 28px; margin-right: 6px; padding: 0 11px 0 7px; border-radius: var(--control); font-size: 12.5px; font-weight: 600; color: var(--surface); background: var(--ink); }
+.stop:hover { background: var(--ink-2); }
+.stop svg { fill: currentColor; stroke: none; width: 14px; height: 14px; }
 
 /* Dictation, as in Claude Code: while you speak, the row becomes a live waveform of your voice (dots
    where it's quiet), the mic sits in a blue square with its microphone menu beside it, and the words
@@ -752,7 +821,6 @@ div.hub-note { align-items: center; justify-content: space-between; gap: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
-  .crew { animation: none !important; }
   .shimmer { animation: none !important; color: var(--ink-2); background: none; }
 }
 
@@ -790,7 +858,6 @@ button.box-who:disabled .box-switch-mark { visibility: hidden; }
 /* [mac] The trace's line stays one line in the narrow box (it broke into columns): the model is in its first step. */
 .box-mode .trace-head { max-width: 100%; white-space: nowrap; }
 .box-mode .trace-head .count.model { display: none; }
-.box-mode .working .top { margin: 0 -4px; padding: 6px 4px; }
 .box-mode .welcome { justify-items: start; text-align: left; gap: 10px; padding: 0 2px; }
 .box-mode .welcome h2 { font-size: 16px; line-height: 1.3; }
 .box-mode .welcome p { font-size: 13px; color: var(--ink-2); }

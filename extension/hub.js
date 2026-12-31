@@ -5,6 +5,8 @@
 //   (its own, or one it approved): the click is looked for in the page from the extension's own world, where
 //   the page can't fake one. Anything else is asked about in the extension's own window (hub-install.html),
 //   and nothing is saved until the person clicks Install there. The site only ever learns the outcome.
+// - A mod with JavaScript needs Chrome's Allow User Scripts: a click on beedazzle.app shows the switch
+//   (background.js, showScripts) and the person is back on the mod's page once it is on.
 // - Installed hub mods are ordinary mods with a `source`; once an hour (and when the side panel asks)
 //   the extension asks the hub whether they have new versions or were taken down. It never applies an
 //   update by itself. A mod BeeDazzle took down is switched off and stays off.
@@ -72,6 +74,42 @@ function webUrl(url) {
 const validPattern = (p) => typeof p === 'string' && p.length <= 2000 && (p === '<all_urls>' || /^(\*|https?|ftp):\/\/(\*|(\*\.)?[^/*]+)\/.*$/.test(p) || /^file:\/\/\/.*$/.test(p));
 const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+// ---------- signing in, on beedazzle.app ----------
+
+// The sign-in page asks whether the code it was opened with is this extension's own (background.js, accountLink), so
+// that the person needn't compare codes. A code somebody sent them never is, and nothing but yes or no is said.
+async function signinCheck({ code }) {
+  const { account } = await chrome.storage.session.get('account');
+  const ours = account?.linking;
+  return { ok: true, mine: typeof code === 'string' && !!code && code === ours?.code && ours.expires_at > Date.now() };
+}
+
+// ---------- the first install, from a mod's page ----------
+
+// Somebody who came for a mod has its page open: the tab that was last used, if that wasn't long ago.
+const CAME_FOR_MS = 30 * 60 * 1000;
+function isModPage(url) {
+  try {
+    const u = new URL(url), [, mods, handle, slug, more] = u.pathname.replace(/\/$/, '').split('/');
+    return u.origin === SITE && mods === 'mods' && NAME.test(handle ?? '') && handle !== 'new' && NAME.test(slug ?? '') && more === undefined;
+  } catch {
+    return false;
+  }
+}
+/** Back to that page, loaded again so that it finds the extension. False when there is none. Called once, at the first install. */
+export async function backToMod() {
+  try {
+    const [tab] = (await chrome.tabs.query({ url: `${SITE}/mods/*` })).filter((t) => isModPage(t.url) && Date.now() - t.lastAccessed < CAME_FOR_MS).sort((a, b) => b.lastAccessed - a.lastAccessed);
+    if (!tab) return false;
+    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    await chrome.tabs.reload(tab.id);
+    return true;
+  } catch {
+    return false; // closed meanwhile
+  }
+}
+
 // ---------- installing, from beedazzle.app ----------
 
 let pending = null; // the one install waiting for an answer: { id, request, windowId, resolve, timer }
@@ -81,7 +119,7 @@ async function hello() {
   for (const m of Object.values(await getMods())) {
     if (REPO_ID.test(m.source?.repo_id ?? '')) installed[m.source.repo_id] = { version: m.source.version, sha: m.source.sha, enabled: m.enabled !== false, ...(m.source.edited ? { edited: true } : {}) };
   }
-  return { ok: true, version: chrome.runtime.getManifest().version, user_scripts: userScriptsOn(), one_click: true, installed };
+  return { ok: true, version: chrome.runtime.getManifest().version, user_scripts: userScriptsOn(), one_click: true, scripts_show: true, installed };
 }
 
 // Whether the person clicked or pressed a key on the page that is asking, in the last few seconds. Asked in the
@@ -95,6 +133,14 @@ async function justClicked(sender) {
   } catch {
     return false;
   }
+}
+
+// "Show me the switch" on a mod's page. Only for a click there: a page can't put Chrome's settings in front by itself.
+let showSwitch = null;
+async function scriptsShow(sender) {
+  if (!(await justClicked(sender))) return fail('no_click', 'Click “Show me the switch” on the page.');
+  await showSwitch(sender.tab);
+  return { ok: true };
 }
 
 // Fetches the version from the hub itself (whatever the site said), checks it, and returns what the
@@ -377,6 +423,8 @@ function onExternal(msg, sender, reply) {
   if (!fromSite(sender)) return false;
   const answer = (p) => (p.then(reply, (e) => reply(fail('failed', String(e?.message || e)))), true);
   if (msg?.type === 'beedazzle-hub-hello') return answer(hello());
+  if (msg?.type === 'beedazzle-signin-check') return answer(signinCheck(msg));
+  if (msg?.type === 'beedazzle-scripts-show') return answer(scriptsShow(sender));
   if (msg?.type === 'beedazzle-hub-install') return answer(install(msg, sender));
   return false;
 }
@@ -399,7 +447,9 @@ function onInternal(msg, sender, reply) {
   return false;
 }
 
-export function startHub() {
+/** `showScripts(tab)`: shows Chrome's switch and comes back to that tab (background.js). */
+export function startHub({ showScripts } = {}) {
+  showSwitch = showScripts;
   chrome.runtime.onMessageExternal?.addListener(onExternal);
   chrome.runtime.onMessage.addListener(onInternal);
   // Closing the confirm window is the same as Cancel.

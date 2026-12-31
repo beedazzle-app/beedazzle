@@ -3,7 +3,8 @@
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans-serif; }
 main { max-width: 520px; margin: 60px auto; padding: 28px; }
 .mascot { display: block; width: 88px; height: 88px; object-fit: contain; }
-h1 { font: 400 36px/1.1 Georgia, serif; letter-spacing: -1px; margin: 14px 0 24px; }
+@font-face { font-family: Fraunces; src: url("fonts/fraunces-1.woff2") format("woff2"); font-weight: 400 700; }
+h1 { font: 600 34px/1.12 Fraunces, Georgia, serif; font-variation-settings: "opsz" 144, "SOFT" 80, "WONK" 1; letter-spacing: -.035em; word-spacing: .06em; margin: 14px 0 24px; }
 ol { padding-left: 20px; margin: 0 0 24px; }
 li { margin: 0 0 10px; }
 a { color: inherit; text-underline-offset: 3px; }

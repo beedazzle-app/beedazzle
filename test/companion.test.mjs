@@ -224,7 +224,7 @@ process.stdin.on('end', () => { fs.appendFileSync(process.env.FAKE_AGENT_LOG, JS
       for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].predicate(m)) waiters.splice(i, 1)[0].resolve(m);
     });
     assert.equal((await wait((m) => m.type === 'listening')).port, port);
-    await wait((m) => m.type === 'status' && m.agents.length === 2);
+    await wait((m) => m.type === 'status' && m.agents.length === 3);
   }
   async function stop() {
     if (child && child.exitCode === null) { const exited = new Promise((resolve) => child.once('exit', resolve)); child.stdin.end(); await exited; }

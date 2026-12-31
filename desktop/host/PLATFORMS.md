@@ -50,7 +50,7 @@ The adapter object:
 | `label` | `'Linux'` / `'Windows'` | shown in the UI |
 | `dataDir()` | string | must equal `defaultDataDir()` from `desktop/paths.mjs` |
 | `agentPath()` | string[] | extra directories to put on PATH for the companion so it finds `claude`/`codex` and the `node` their shims need, when the shell was started from a launcher with a thin PATH |
-| `listApps({ refresh = false })` | `[{ id, name, icon, engine, path, running, native?, refused? }]` | every app installed on the computer, sorted by name (see "The app list" below). `id` is `discord` / `notion` for those two when installed, else `app:<slug>`. `icon` is a `data:image/png` (or `image/svg+xml`, Linux only) URL of at most 40 KB, or `null`. `engine` is `'electron'` or `'chromium'` (Chromium, CEF, and the browsers built on Chromium) when BeeDazzle can connect over a DevTools port, else `null`. `path` is the same install id `inventory` gives. Windows only, when this copy carries the native engine, an app with `engine: null` has `native`: `{ framework, arch, note }` (it can be changed while it runs; `note` is the window's line about it) or `{ refused }` (why not: a browser, part of Windows, anti-cheat, …), from its files alone. An `app:<slug>` with an `engine` that is a game, a game launcher or has anti-cheat (`desktop/games.mjs`: Steam, Battle.net, Epic, EA, Riot, their games, …) has `refused` (the message): the window lists it with that reason and offers no Enable. The list and icons are cached until `refresh: true`; `running` is looked up on every call. |
+| `listApps({ refresh = false })` | `[{ id, name, icon, engine, path, running, native?, refused? }]` | every app installed on the computer, sorted by name (see "The app list" below). `id` is `discord` / `notion` for those two when installed, else `app:<slug>`. `icon` is a `data:image/png` (or `image/svg+xml`, Linux only) URL of at most 40 KB, or `null`. `engine` is `'electron'` or `'chromium'` (Chromium, CEF, and the browsers built on Chromium) when BeeDazzle can connect over a DevTools port, else `null`. `path` is the same install id `inventory` gives. Windows only, when this copy carries the native engine, an app with `engine: null` has `native`: `{ framework, arch, note }` (it can be changed while it runs; `note` is the window's line about it) or `{ refused }` (why not: a browser, part of Windows, anti-cheat, …), from its files alone. An `app:<slug>` with an `engine` that is a game, a game launcher or has anti-cheat (`desktop/games.mjs`: Steam, Battle.net, Epic, EA, Riot, their games, …) has `refused` (the message): the window lists it with that reason and offers no Enable. The list and icons are cached until `refresh: true`; `running` is looked up on every call (`null`: couldn't tell). An app that is `false` is offered Open instead of Restart. |
 | `inventory(apps)` | `[{ app, installed, path, pid, refused? }]` | one entry per requested id. `discord`, `notion` and the `app:<slug>` ids of the current list are supported (the list is built, without icons, if `listApps` has not run yet); any other id gets `{ app, installed: false, path: '', pid: 0 }`. `path` is a stable install id string and must be identical in `inventory` and `launch` for the same install (installed.mjs compares them). `pid` is the app's main (browser) process, 0 when it isn't running. `refused` as in `listApps`: installed.mjs never restarts, attaches to or keeps such an app, and turns off one enabled before. Called every 2 s: keep it cheap. |
 | `launch({ app, expectedPID, port })` | `{ pid, path, resources? }` | If `expectedPID` > 0 it must still be the running main pid, else throw "The app restarted while connecting. Click Reconnect.". Ask it to quit normally and wait up to 10 s. Never force-quit: if it is still running, throw an actionable error (finish any save, quit it yourself, then Reconnect). Then start the real installed app, unmodified, normal profile, with exactly `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<port>` added, and return the new main pid (found by its command line containing `--remote-debugging-port=<port>` and no `--type=`, or, for `app:<slug>`, as the app's process that owns the loopback listener on that port), waiting up to 15 s. An `app:<slug>` starts through its own launcher (the desktop entry's Exec, `flatpak run`, the snap's command, the shortcut's target and arguments; a Squirrel app's newest `app-*\<exe>`), with the flags placed before any bare `--`; one whose `engine` is `null`, or that is `refused`, is refused before anything is quit. `resources` is the folder holding `app.asar` (Electron) or the Chromium files, with a trailing separator. |
 | `focus(app, { port })` | undefined | bring its window forward if possible; if it is not running start it normally, or, with a `port` (an enabled app whose launchers are kept, never a `refused` one), with the two debugging flags for that port. Best effort, never throws for "could not raise window". Throws only when the app is not installed. |
@@ -203,14 +203,26 @@ never shows, hides or moves by itself when you switch apps.
   with `--ozone-platform=x11` (XWayland) when a Wayland session has a `DISPLAY`. Without XWayland
   there is no bee, and Settings has no switch for it.
 
+**The working card** (window and box): what the agent does right now, drawn by the extension's own `extension/work-card.js`
+and `extension/work.js` with the cats in `extension/cats/` (the UI server serves all of them; the colors are in
+`host/ui/style.css`). Its state is `work` on a run: `progress.mjs` keeps it (`LIKE` puts each of the app's tools under one
+work.js knows), and between two statuses the companion sends `{ type: 'work', id, work }`, at most four times a second,
+which the shell cleans and passes on as a short line of its own.
+- A chat that works takes messages. The shell sends `ask` with `into: true` and the message's id. BeeDazzle AI gets it in
+  its running work (`Inbox` in `cloud-agent.mjs`); Claude Code and Codex are stopped and asked again with what they were
+  busy with. `{ type: 'answer', chat, text, steps, before }` is an answer, or only the steps, in the middle of that, and
+  goes before the messages in `before`; `{ type: 'fresh', target, chat }` says that the run had ended and the message is a
+  request of its own. Another chat of the same app still waits.
+- `node desktop/host/dev/preview.mjs --work thinking` shows one state, `--play` a whole recorded request.
+
 **The box** (`/box`):
 - The app's icon, name (with the switch to the list) and state, and "What do you want to change?".
 - The app's newest chat, from its last request on: the live steps with their clocks, the agents'
-  screenshots, the cost, and Stop. The window's composer: agent, model and thinking level,
+  screenshots, the cost, and the working card with a smaller cat. The window's composer, with Stop beside Send: agent, model and thinking level,
   attachments (paste, drag, pick), dictation with send-while-dictating, and Send.
 - Undo, and "Open in BeeDazzle", which opens that chat in the main window (`show-chat`; the window
   follows the state's `show`).
-- Escape, its X or the bee closes it.
+- Escape, its X or the bee closes it (in the window, Escape in an empty text box stops the work).
 - A host that names the app itself can open `/box?app=<id>`.
 
 **The window's commands:**

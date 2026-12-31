@@ -11,8 +11,19 @@ support@beedazzle.app, please not in a public issue.
   ask only from a tab where the person opened it, for that tab, and can switch only the changes on that page.
 - A request answered in the cloud (BeeDazzle AI or the person's own key) stays on the site it was asked on: it stops when
   the tab goes to another site, and it can edit or delete only the changes on that page. A change of its that runs
-  code, or loads something from an address, on other sites too is saved switched off, for the person to check and turn on.
+  code, or loads something from an address, on other sites too is saved switched off, for the person to check and
+  turn on. For the rest of the same site (`*.wikipedia.org`, asked for on en.wikipedia.org) it is saved for the host
+  it was asked on alone, switched on; asked on an `http` page, it is saved for `http` alone. Ports of one host count
+  as one site. The chat in Advanced settings keeps to the same rule.
+  While such a request writes a change, its finished CSS rules already show on that one tab (extension/preview.js): only
+  where a save would be allowed (the same check), without rules that load something from an address and without at-rules
+  other than @media, @supports, @container, @layer and @keyframes, never any JavaScript. They are gone once the change
+  is saved, and when the request stops or fails.
   What a page says is passed to the model as material, not as a request. Password fields' values are never in it.
+- beedazzle.app can ask the extension to show Chrome's Allow User Scripts switch, only right after a real click on the
+  page itself (not in a frame), looked for from the extension's own world. It opens the extension's own page in
+  `chrome://extensions` and nothing else; the person turns the switch on. At the first install the extension loads one
+  open tab again: a mod's page on beedazzle.app, used in the last half hour.
 - Code shown before a mod is installed or updated writes out characters that reorder text, as `[U+202E]`.
 - Pages Chrome protects (`chrome://`, the Web Store) can't be touched.
 - DevTools-protocol tools (real input, network and console capture, raw commands) attach Chrome's
@@ -66,6 +77,14 @@ recording), and both clients are a few dozen lines of packaged code.
   Every changed file is marked `X-BeeDazzle-App`; turning the app off in BeeDazzle puts each one
   back (the originals are kept in BeeDazzle's data folder, `launchers/`).
 - BeeDazzle never force-quits an app. An app opened without its port waits until you click Restart.
+
+## BeeDazzle AI in the BeeDazzle app
+- A request to BeeDazzle AI goes to BeeDazzle's server, with what the agent reads on the way: the app's text, its code and
+  screenshots. The chat's text is kept on the Usage page until the person deletes it there; pictures aren't. Requests to
+  Claude Code or Codex go to that agent under the person's own subscription, not to BeeDazzle.
+- It has only the tools the app gives any agent for that one app or tab: no shell, no files, and no address but
+  BeeDazzle's server. What an app or a page says reaches it as material, not as a request.
+- The sign-in stays with the app's own process: it is in no window, log or error.
 
 ## Mods from the hub in the BeeDazzle app
 - A mod is installed with one click only when the person clicked Install on beedazzle.app in the last 10 minutes, signed in

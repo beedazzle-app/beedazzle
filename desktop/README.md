@@ -1,4 +1,4 @@
-# BeeDazzle for macOS · 0.21.1 preview
+# BeeDazzle for macOS · 0.22.0 preview
 
 > This page is about the Mac app. The same companion (`*.mjs` here) also runs on Linux and Windows inside a Node shell: see [host/PLATFORMS.md](host/PLATFORMS.md).
 > On Linux and Windows the app also updates itself: its window says **Latest** next to the version or offers **Update to …**, which downloads the release, checks it against its published SHA-256 and installs it in place with the installer the app carries (`installer/`, the website's own). With **Update BeeDazzle by itself** on (the default) it does that while you aren't using it. It never quits under a working agent, keeps the previous copy as `BeeDazzle-backup-*` (only the newest one), and starts again the way it was running. See [host/PLATFORMS.md](host/PLATFORMS.md#updates).
@@ -9,7 +9,7 @@
 
 **A single request box for your Mac apps.** Native Mac apps use their own exposed controls through Accessibility; arbitrary native restyling is not supported. Requests from the bee cannot create substitute overlay windows. Discord/Notion retain direct renderer reconstruction. The request box supports file attachments, drag/drop and Finder paste. See [the floating bee's guide and capability limits](SIDE-TOGGLE.md). Built-in agent runs now have **no elapsed-time limit** with manual Stop.
 
-**Shared engines:** new Electron apps use the generic renderer engine; native controls use agent-generated, versioned mappings. Built-in runners require local subscription sign-in and never fall back to API-key billing. See [engine and mapping guide](SHARED-ENGINES.md).
+**Shared engines:** new Electron apps use the generic renderer engine; native controls use agent-generated, versioned mappings. Claude Code and Codex run on your own subscription, BeeDazzle AI on your BeeDazzle account; none of them falls back to API-key billing. See [engine and mapping guide](SHARED-ENGINES.md).
 
 The native menu-bar companion attaches to the **installed Notion and Discord apps**, reconstructs their interface using any connected MCP-compatible agent, and restores saved changes when those apps reopen. Existing official-app sessions and accounts remain in those apps. The former embedded live-account webviews have been removed from the product flow. Local WebKit reconstructions remain explicit demo fixtures.
 
@@ -59,6 +59,8 @@ External agents have DOM inspection, arbitrary JavaScript (isolated or main worl
 
 Each connection is independent of the built-in Codex/Claude runner and survives restarting BeeDazzle. Revoke blocks further requests. Local-only endpoints are not reachable by hosted agents without an authenticated relay; this release does not deploy one.
 Claude runs without built-in tools and with only a temporary MCP configuration. Codex's inherited servers are disabled for the child process; shell/computer/browser/app tools and web search are disabled. The user's CLI sign-in and usage limits apply. BeeDazzle does not create an API key or funded model account.
+
+BeeDazzle AI is the third agent, and the first for someone with neither: it needs only a BeeDazzle account. Its loop (`cloud-agent.mjs`) runs in the companion with the same tools and instructions as the other two, and no others: no shell, no files, and no address but BeeDazzle's server. Its chats go through BeeDazzle's server and are kept on the Usage page until deleted there. Someone whose Claude Code or Codex is signed in keeps it until they pick BeeDazzle AI. `npm run dev:window -- --ai free` (or `low`, `plan`, `credits`, `today`, `signed-out`) shows each state.
 
 Reconstruction JavaScript remains powerful within the page. Agent instructions require performing the user’s requested changes, preserving account data, complete cleanup, and no unsolicited account actions. This is not a general sandbox for hostile JavaScript. The local renderer debugging endpoint is not an authenticated service; loopback binding prevents network exposure but other local processes remain inside the trust boundary.
 

@@ -3,6 +3,9 @@
 // names, replies and change titles come from apps and agents, so they are only ever set as text.
 // At /box the same page is the floating bee's box (sidebee.mjs): one app's chat, compact, in a small window
 // next to the bee, for the app the bee opened it for (the state's `bee`, or ?app= for a host that names it).
+import { isBeeDazzleAI, plainStep, agentUsage, offersFor, creditsNote } from './beedazzle-ai.js';
+import { WorkCard, catSrc } from './work-card.js';
+import { startWork } from './work.js';
 const $ = id => document.getElementById(id);
 const boxMode = location.pathname === '/box';
 const boxQuery = new URLSearchParams(location.search);
@@ -96,7 +99,7 @@ async function connect() {
       if (response.status === 401) return gate('Open BeeDazzle again from your apps menu.');
       if (!response.ok || !response.body) throw new Error('stream');
       delay = 500;
-      await readLines(response, message => { if (message.type === 'quit') { quit = true; return false; } render(message); });
+      await readLines(response, message => { if (message.type === 'quit') { quit = true; return false; } if (message.type === 'work') worked(message); else render(message); });
     } catch {}
     if (quit) return closeWindow();
     gate('BeeDazzle is not running. Open it again from your apps menu.');
@@ -273,7 +276,7 @@ function renderSide() {
   const q = $('find').value.trim().toLowerCase();
   const key = JSON.stringify([q, current, view, homeApp, otherOpen, state.browserConnected, Object.entries(state.mods || {}).map(([k, v]) => [k, v.length, v.filter(m => m.enabled).length]), state.apps.map(a => [a.id, a.name, a.state, a.changes, a.icon ? 1 : 0, a.group]), runs().map(r => [r.id, r.app, r.site, r.chat]),
     state.chats, Object.keys(state.chats || {}).map(chatOf), [...opened], [...showAll]]);
-  $('settings-dot').hidden = state.browserConnected && state.agents.some(a => a.ready);
+  $('settings-dot').hidden = (state.browserConnected || !state.ownAgent) && state.agents.some(a => a.ready);
   $('another').setAttribute('aria-current', String(view === 'chat' && current === ANOTHER));
   $('open-settings').setAttribute('aria-current', String(view === 'settings'));
   $('home').setAttribute('aria-current', String(view === 'home' && !homeApp));
@@ -412,7 +415,8 @@ function renderChat(first) {
 }
 
 // An app BeeDazzle starts itself is restarted once; a native one (Windows) is joined while it runs.
-const turnOn = app => app.native ? `Turn on for ${app.name}` : `Restart ${app.name}`;
+const turnOn = app => app.native ? `Turn on for ${app.name}` : `${app.closed ? 'Open' : 'Restart'} ${app.name}`;
+const enableApp = app => act('enable-app', { app: app.id, ...(app.closed ? { closed: true } : {}) });
 function headNote(app) {
   if (app.group === 'other') return 'Can’t be changed yet';
   if (app.group === 'web') return state.browserConnected ? 'Changes the tab you have open in Chrome' : 'Chrome isn’t connected';
@@ -432,7 +436,7 @@ function headActions(app, id, said) {
     svg(ICONS.toggles), document.createTextNode('Built-in mods')));
   if (app && app.group === 'ready') {
     const empty = !said;
-    if (app.state === 'enable' && !empty) actions.push(el('button', { class: 'button small primary', type: 'button', text: turnOn(app), disabled: !!runFor(app.id), onclick: () => act('enable-app', { app: app.id }) }));
+    if (app.state === 'enable' && !empty) actions.push(el('button', { class: 'button small primary', type: 'button', text: turnOn(app), disabled: !!runFor(app.id), onclick: () => enableApp(app) }));
     if (app.state === 'closed' && !empty) actions.push(el('button', { class: 'button small', type: 'button', text: `Open ${app.name}`, onclick: () => act('open-app', { app: app.id }) }));
     if (app.state === 'missing' && app.download) actions.push(el('button', { class: 'button small', type: 'button', text: `Get ${app.name}`, onclick: () => act('open-link', { link: app.id }) }));
     if (app.changes) actions.push(el('button', { class: 'button small quiet', type: 'button', disabled: !!runFor(app.id), onclick: () => act('undo', { app: app.id }) }, svg(ICONS.undo), document.createTextNode('Undo')));
@@ -440,7 +444,7 @@ function headActions(app, id, said) {
       const item = (icon, text, onclick, extra = {}) => el('button', { class: 'menu-item', type: 'button', role: 'menuitem', ...extra, onclick: () => { menu.hidePopover(); onclick(); } }, svg(icon), document.createTextNode(text));
       fill(menu, ...[
         app.state !== 'closed' && item(ICONS.open, `Show ${app.name}`, () => act('open-app', { app: app.id })),
-        item(ICONS.plug, 'Reconnect', () => act('enable-app', { app: app.id })),
+        item(ICONS.plug, 'Reconnect', () => enableApp(app)),
         item(ICONS.hub, `Browse mods for ${app.name}`, () => act('hub-browse', { app: app.id })),
         el('hr'),
         item(ICONS.restore, `Restore ${app.name}’s original look`, () => act('reset', { app: app.id }), { disabled: !app.changes }),
@@ -480,7 +484,7 @@ const priced = u => Number.isFinite(u?.usd);
 const costText = u => !u?.tokens ? '' : priced(u) ? `≈ ${fmtUsd(u.usd)} at API prices · ${fmtTokens(u.tokens)} tokens` : `${fmtTokens(u.tokens)} tokens`;
 const costShort = u => !u?.tokens ? '' : priced(u) ? `≈ ${fmtUsd(u.usd)}` : `${fmtTokens(u.tokens)} tokens`;
 function chatSpend(messages) {
-  const used = messages.filter(m => m.role === 'work' && m.usage?.tokens).map(m => m.usage);
+  const used = agentUsage(messages);
   return { tokens: used.reduce((a, u) => a + u.tokens, 0), ...(used.length && used.every(priced) ? { usd: used.reduce((a, u) => a + u.usd, 0) } : {}) };
 }
 const onOf = mods => mods.filter(m => modOn(m)).length;
@@ -564,7 +568,7 @@ function handoffDetail(h, appName) {
 // and the first line of the code it runs), how long it took, and opened, what it was given and what
 // came back or went wrong. What the agent said between steps is a plain line; its thinking a quieter one.
 const peek = text => (String(text).split('\n').map(l => l.trim()).find(Boolean) || '').slice(0, 160);
-function traceStep(key, i, { what, detail, about, note, error, ok, ms, at, result, tool, input, shots }, all = []) {
+function traceStep(key, i, { what, detail, about, note, error, ok, ms, at, result, tool, input, shots, failed }, all = []) {
   const id = `${key}:${i}`, open = openSteps.has(id);
   const toggle = li => e => {
     const on = !openSteps.has(id); on ? openSteps.add(id) : openSteps.delete(id);
@@ -592,19 +596,21 @@ function traceStep(key, i, { what, detail, about, note, error, ok, ms, at, resul
     about ? el('p', { class: 'step-note', text: about }) : null].filter(Boolean)) : null;
   li.append(...[more ? el('button', { class: 'step-head', type: 'button', 'aria-expanded': String(open), onclick: toggle(li) }, ...head) : el('div', { class: 'step-head' }, ...head),
     running && detail && peek(detail) ? el('code', { class: 'step-peek', text: peek(detail) }) : null,
-    error ? el('p', { class: 'step-error', text: `Didn’t work: ${error}` }) : null,
+    error || failed ? el('p', { class: 'step-error', text: error ? `Didn’t work: ${error}` : 'Didn’t work' }) : null,
     shots?.length ? shotStrip(shots, all) : null,
     body].filter(Boolean));
   return li;
 }
 function trace(key, { handoff, steps = [], seconds, live, since, appName, usage }) {
+  const plain = isBeeDazzleAI(handoff);
+  if (plain) { steps = steps.map(plainStep); usage = null; }
   const open = live ? !closedTraces.has(key) : openTraces.has(key);
   const n = steps.filter(st => !st.note).length, who = handoff?.agent || 'The agent';
   const title = live ? `${who} is working` : `${who} worked for ${fmtSeconds(seconds || 0)}`;
   const box = el('div', { class: 'trace' + (open ? ' open' : '') + (live ? ' live' : '') });
   const all = shotsOf(steps);
   const list = el('ol', { class: 'trace-steps' },
-    handoff ? traceStep(key, 'h', { what: handoffText(handoff), about: handoffDetail(handoff, appName), ok: true }) : null,
+    handoff ? traceStep(key, 'h', { what: handoffText(handoff), about: plain ? '' : handoffDetail(handoff, appName), ok: true }) : null,
     ...steps.map((st, i) => traceStep(key, i, st, all)));
   // Over the steps: what it would have cost, and one control to open or close every step.
   const expandable = () => [...list.querySelectorAll('li[data-step]')];
@@ -624,7 +630,7 @@ function trace(key, { handoff, steps = [], seconds, live, since, appName, usage 
     box.classList.toggle('open', on); e.currentTarget.setAttribute('aria-expanded', String(on));
   } }, el('span', { class: 'title', text: title }), live && since ? el('time', { class: 'count', 'data-since': String(since), 'data-span': '' }) : null,
     n ? el('span', { class: 'count', text: `${n} step${n === 1 ? '' : 's'}` }) : null, how ? el('span', { class: 'count model', text: how }) : null,
-    usage?.tokens ? el('span', { class: 'count', text: costShort(usage) }) : null, svg(ICONS.chevron, 'chev')), tools, list);
+    usage?.tokens ? el('span', { class: 'count', text: costShort(usage) }) : null, svg(ICONS.chevron, 'chev')), ...(tools ? [tools] : []), list);
   return box;
 }
 // The request working in the chat on screen: this window's (in the chat it was sent from), or else
@@ -639,41 +645,95 @@ function renderThread(app, another) {
   const chatId = chatOf(current), loading = !!chatId && !state.messages?.[chatId];
   const chat = state.messages?.[chatId] || [];
   const run = runHere();
-  const key = JSON.stringify([current, chatId, loading, app?.state, app?.changes, state.browserConnected, state.lastChange?.[current], chat.map(m => [m.id, m.undone]), (state.mods?.[current] || []).map(m => [m.id, modOn(m)])]);
+  const key = JSON.stringify([current, chatId, loading, app?.state, app?.changes, state.browserConnected, state.lastChange?.[current], chat.map(m => [m.id, m.undone]), !!state.account?.signedIn, !!state.credits?.plans, (state.mods?.[current] || []).map(m => [m.id, modOn(m)])]);
   if (key !== threadKey) {
     const fresh = !threadKey.startsWith(JSON.stringify([current, chatId]).slice(0, -1) + ',');
     threadKey = key;
     const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120;
     const lastChange = chat.find(m => m.id === state.lastChange?.[current]);
-    const items = chat.length ? (boxMode ? lastExchange(chat) : chat).map(m => { const node = message(m, app, m === lastChange); if (!fresh && !seen.has(m.id)) node.classList.add('enter'); seen.add(m.id); return node; }) : loading ? [] : [welcome(app, another)];
-    thread.replaceChildren(el('div', { class: 'column' }, ...items, el('div', { id: 'working', class: 'working', hidden: true })));
+    // A finished answer that could already be read as it was written just stays.
+    const items = chat.length ? (boxMode ? lastExchange(chat) : chat).map(m => { const node = message(m, app, m === lastChange); if (!fresh && !seen.has(m.id) && !(m.role === 'bee' && $('live-answer'))) node.classList.add('enter'); seen.add(m.id); if (m.role === 'you') node.dataset.at = m.at; return node; }) : loading ? [] : [welcome(app, another)];
+    // The working card stays where it is, so that its cat and words don't start again.
+    const kept = (!fresh || (card.open && cardKey === `${current}|${chatId}`)) && $('working');
+    if (kept) { while (kept.previousSibling) kept.previousSibling.remove(); kept.before(...items); }
+    else { card.hide(); thread.replaceChildren(el('div', { class: 'column' }, ...items, el('div', { id: 'working', class: 'working', 'aria-live': 'off' }, el('div', { id: 'live-trace' }), card.root))); }
     if (near || fresh || !chat.length) thread.scrollTop = thread.scrollHeight;
   }
-  const working = $('working');
-  working.hidden = !run;
-  if (!run) { working.replaceChildren(); return; }
-  // While it works: every step so far (open unless closed), the one running now with its own clock,
-  // then the bee: working, or thinking and how long since its last step finished.
-  const { text = '', steps = [], handoff, usage } = run;
-  const running = steps.some(st => !st.note && st.ok === null), last = steps.findLast(st => !st.note), now = steps.findLast(st => !st.note && st.ok === null);
-  const connected = steps.length || /^(Agent connected|Waiting for the agent|Change saved|Agent is handling)/.test(text);
-  const live = running ? 'Working' : connected ? 'Thinking' : handoff ? `Starting ${handoff.agent}` : 'Starting';
-  const lastEnd = !running && last?.at ? last.at + (last.ms || 0) : 0;
-  const stepsKey = JSON.stringify([live, steps, handoff, lastEnd, usage]);
-  if (working.dataset.key !== stepsKey) {
-    const atBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120 || !working.dataset.key;
-    working.dataset.key = stepsKey;
-    working.replaceChildren(
-      trace(`live:${run.since}`, { handoff, steps, live: true, since: run.since, appName: app?.name, usage }),
-      // Pinned to the bottom of the thread while it works: the step running now and its clock, or how
-      // long since the last one, and the tokens so far.
-      el('div', { class: 'top', role: 'status' }, el('div', { class: 'crew', role: 'img', 'aria-label': 'Working' }), el('span', { class: 'shimmer', text: live }),
-        now ? el('span', { class: 'now', text: now.what }) : null,
-        now?.at ? el('time', { 'data-since': String(now.at), 'data-span': '' }) : lastEnd ? el('time', { 'data-ago': String(lastEnd) }) : running ? null : el('time', { 'data-since': String(run.since) }),
-        usage?.tokens ? el('span', { class: 'spent', text: costShort(usage), title: costText(usage) }) : null));
-    if (atBottom) thread.scrollTop = thread.scrollHeight;
-  }
+  renderWork(app, run, chatId, chat);
   tick();
+}
+// The request working in this chat: for Claude Code and Codex every step so far, as they always show; then its answer
+// as far as it is written, and the card (work-card.js). BeeDazzle AI's steps are behind the card's "3 steps".
+let traceKey = '', cardKey = '', lastRun = 0;
+// The extension's own card (extension/work-card.js), with the app's name for "the page".
+class Card extends WorkCard {
+  draw(now) {
+    this.said = this.note || (this.app && this.shown.phase === 'reading' ? `Reading ${this.app}` : '');
+    super.draw(now);
+  }
+}
+const card = new Card(el('section', { class: 'work', 'aria-label': 'What the AI is doing', hidden: true }), {
+  steps: list => {
+    const run = runHere(), key = run && JSON.stringify([run.id, run.steps]);
+    if (!run || list.dataset.key === key) return;
+    list.dataset.key = key;
+    const steps = (run.steps || []).map(plainStep), all = shotsOf(steps), at = list.scrollTop;
+    list.replaceChildren(el('ol', { class: 'trace-steps' }, ...steps.map((st, i) => traceStep(`live:${run.id}`, i, st, all))));
+    list.scrollTop = at;
+  },
+});
+// The words start at the left here, and so does the comb: two rows, cell by cell.
+const addCell = card.comb.add.bind(card.comb);
+card.comb.add = play => {
+  const i = card.comb.cells.length, cell = addCell(play);
+  cell.x = (i >> 1) * 14 + (i % 2) * 7;
+  cell.box.setAttribute('transform', `translate(${cell.x} ${i % 2 ? 12.12 : 0})`);
+  return cell;
+};
+// Keeps its time: which cat, the clock, and the fold at the end.
+setInterval(() => { if (!card.open) return; if (card.over) card.tick(); else if (state) renderWork(); }, 250);
+function renderWork(app = appById(current), run = runHere(), chatId = chatOf(current), chat = state.messages?.[chatId] || []) {
+  const working = $('working'), thread = $('thread'); if (!working) return;
+  const near = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 120, key = `${current}|${chatId}`;
+  if (card.open && cardKey !== key) card.hide(); // another chat: nothing plays there
+  if (run) {
+    const { steps = [], handoff, usage, work } = run, plain = isBeeDazzleAI(handoff);
+    if (card.over) card.again();
+    cardKey = key; lastRun = Date.now();
+    card.app = app && app.group !== 'web' ? app.name : '';
+    card.note = /^BeeDazzle AI is busy/.test(run.text || '') ? run.text : '';
+    card.root.classList.toggle('no-comb', !plain);
+    // One clock for one request, also while the companion is only starting it.
+    const doing = work || startWork(run.since, 'thinking');
+    card.show({ work: card.work ? { ...doing, started: card.work.started } : doing, steps: plain ? steps.filter(st => !st.note && st.ok != null).length : 0 }); // only finished ones: a repeated step folds into the one before
+    const next = JSON.stringify([key, steps, handoff, usage]);
+    if (traceKey !== next) { traceKey = next; $('live-trace').replaceChildren(...(plain ? [] : [trace(`live:${key}`, { handoff, steps, live: true, since: run.since, appName: app?.name, usage })])); }
+  } else {
+    // How it ended is the chat's last line, which can come a moment after the run is off the list.
+    const last = chat.at(-1), waits = last?.role === 'you' && Date.now() - lastRun < 2000;
+    if (card.open && !card.over && !waits) {
+      if (last?.role === 'note' || last?.text === 'Request cancelled.') card.stop(); // stopped from another window
+      card.end(last?.role === 'bee');
+    }
+    if (traceKey) { traceKey = ''; $('live-trace').replaceChildren(); }
+  }
+  // The answer as it is written goes above what was sent after it began, and gives way to the finished one.
+  const { answer = '', answerAt = 0 } = run?.work || {}, words = answer && !chat.some(m => m.role !== 'you' && m.at >= answerAt) ? answer : '';
+  let live = $('live-answer');
+  if (!words) live?.remove();
+  else {
+    live ||= el('div', { id: 'live-answer', class: 'msg bee', 'aria-live': 'off' }, el('img', { src: '/icon.png', alt: '' }), el('p'));
+    live.querySelector('p').replaceChildren(...richText(words));
+    const after = [...working.parentNode.children].find(x => Number(x.dataset.at) > answerAt) || working;
+    if (live.nextSibling !== after) after.before(live);
+  }
+  if (near) thread.scrollTop = thread.scrollHeight;
+}
+// Only what one run does changed (several times a second).
+function worked({ id, work }) {
+  const run = state?.runs?.find(r => r.id === id); if (!run) return;
+  run.work = work;
+  if ((view === 'chat' || boxMode) && runHere() === run) renderWork();
 }
 // Live clocks: how long a run or a step has been going, and how long since the last step finished.
 function tick() {
@@ -681,7 +741,6 @@ function tick() {
   for (const t of document.querySelectorAll('[data-saved-at]')) { const text = savedAgo(Number(t.dataset.savedAt)); if (t.textContent !== text) t.textContent = text; }
   const secs = t => Math.max(0, Math.round((Date.now() - Number(t)) / 1000));
   for (const t of document.querySelectorAll('time[data-since]')) t.textContent = 'span' in t.dataset ? fmtSeconds(secs(t.dataset.since)) : fmtElapsed(secs(t.dataset.since));
-  for (const t of document.querySelectorAll('#working time[data-ago]')) t.textContent = `last step ${fmtSeconds(secs(t.dataset.ago))} ago`;
 }
 setInterval(tick, 1000);
 
@@ -714,9 +773,16 @@ function richText(text) {
   if (at < text.length) out.push(document.createTextNode(text.slice(at)));
   return out;
 }
+// What helps with a request BeeDazzle AI refused, in the extension's words.
+function offerFor(m) {
+  const offers = offersFor(m.action, { signedIn: !!state.account?.signedIn, plans: !!state.credits?.plans });
+  return offers.length ? el('div', { class: 'offers' }, ...offers.map((o, i) => el('button', { class: 'button small' + (i ? ' quiet' : ''), type: 'button', text: o.text,
+    onclick: () => o.command === 'account-link' ? askToSignIn(true) : act(o.command) }))) : null;
+}
 function message(m, app, undoable) {
+  if (m.role === 'error' && m.text === 'Request cancelled.') return el('div', { class: 'msg note', text: 'Stopped.' });
   if (m.role === 'you') return el('div', { class: 'msg you' }, m.files?.length ? el('div', { class: 'attached' }, ...sentFiles(m.files)) : null, el('div', { class: 'bubble', text: m.text }));
-  if (m.role === 'bee' || m.role === 'error') return el('div', { class: 'msg bee' + (m.role === 'error' ? ' error' : '') }, el('img', { src: '/icon.png', alt: '' }), el('p', {}, ...richText(m.text)));
+  if (m.role === 'bee' || m.role === 'error') return el('div', { class: 'msg bee' + (m.role === 'error' ? ' error' : '') }, offerFor(m) ? el('img', { class: 'asks-cat', src: catSrc('work-needs-you'), alt: '' }) : el('img', { src: '/icon.png', alt: '' }), el('p', {}, ...richText(m.text)), offerFor(m));
   if (m.role === 'work') return trace(m.id, { handoff: m.handoff, steps: m.steps || [], seconds: m.seconds, appName: app?.name, usage: m.usage });
   if (m.role === 'change') {
     // A change that is still saved has its switch here too, in step with the home page.
@@ -730,7 +796,20 @@ function message(m, app, undoable) {
   return el('p', { class: 'msg note', text: m.text });
 }
 
+// Someone new: BeeDazzle AI is where requests go, and it needs their account first.
+const needsSignIn = () => state.selectedAgent === 'beedazzle' && !!agentOf('beedazzle') && !state.account?.signedIn;
+const ownAgentLink = () => el('button', { class: 'link', type: 'button', text: 'Use Claude Code or Codex', onclick: () => openSettings() });
+function signInWelcome() {
+  const { linking, message } = state.account || {}, mark = el('img', { src: '/icon.png', alt: '', width: 52, height: 52, class: 'mark' });
+  if (linking) return el('div', { class: 'welcome sign-in' }, mark, el('h2', { text: 'Approve this computer' }),
+    el('p', { text: 'Your browser opened beedazzle.app. Sign in there, then approve it if it shows this code:' }), el('span', { class: 'code', text: linking.code }),
+    el('div', { class: 'actions' }, el('button', { class: 'button', type: 'button', text: 'Open the page again', onclick: () => act('account-open') }),
+      el('button', { class: 'button quiet', type: 'button', text: 'Cancel', onclick: () => act('account-cancel') })));
+  return el('div', { class: 'welcome sign-in' }, mark, el('h2', { text: 'Change any app by asking' }), message ? el('p', { text: message }) : null,
+    el('div', { class: 'actions' }, el('button', { class: 'button primary', type: 'button', text: 'Sign in', onclick: () => act('account-link') })), ownAgentLink());
+}
 function welcome(app, another) {
+  if (needsSignIn() && (another || app.group !== 'other')) return signInWelcome();
   if (another) return el('div', { class: 'welcome' }, appIcon(null, 'huge'),
     el('h2', { text: 'Change another app' }),
     el('p', { text: 'BeeDazzle can change apps built on web technology (Electron or Chromium), like Discord, Slack and Visual Studio Code. Name the app and say what should change; BeeDazzle finds it and checks whether it can connect.' }));
@@ -738,13 +817,14 @@ function welcome(app, another) {
     el('h2', { text: `BeeDazzle can’t change ${app.name} yet` }),
     el('p', { text: `${app.name} isn’t built on web technology. BeeDazzle changes apps built on Electron or Chromium, and websites in Chrome.` }));
   if (app.group === 'web' && !state.browserConnected) return el('div', { class: 'welcome' }, appIcon(app, 'huge'),
-    el('h2', { text: 'Connect Chrome first' }),
-    el('p', { text: 'Add the BeeDazzle extension from the Chrome Web Store with this app open. It connects by itself.' }),
+    el('h2', { text: 'Change websites in Chrome' }),
+    el('p', { text: state.selectedAgent === 'beedazzle' ? 'Add BeeDazzle to Chrome and sign in. Then click the bee on any website.' : 'Add BeeDazzle to Chrome, then click “I use Claude Code or Codex” on the page that opens.' }),
     el('div', { class: 'actions' },
       el('button', { class: 'button primary', type: 'button', text: 'Add to Chrome', onclick: () => act('open-extension-store') }),
       el('button', { class: 'button', type: 'button', text: 'Show the steps', onclick: () => openSettings() })));
   const intro = {
     enable: app.native ? `BeeDazzle changes ${app.name} while it runs, without restarting it. Your saved changes come back each time it starts.`
+      : app.closed ? `BeeDazzle opens it, ready for your changes.${state.os === 'Linux' ? ` After that, open ${app.name} as you always do.` : ` If you open ${app.name} yourself later, click Restart here to bring them back.`}`
       : state.os === 'Linux'
       ? `BeeDazzle can only change apps it started itself. Restarting closes ${app.name} and opens it again, so anything running in it stops. You only do this once: after it, ${app.name} opens ready for your changes from its menu, its dock icon or at login.`
       : `BeeDazzle can only change apps it started itself. Restarting closes ${app.name} and opens it again, so anything running in it stops. BeeDazzle never closes ${app.name} on its own: if you open it yourself later, click Restart here to bring your changes back.`,
@@ -755,12 +835,12 @@ function welcome(app, another) {
   const canAsk = app.state === 'ready';
   const ideas = canAsk ? (state.suggestions?.[app.id] || []) : [];
   const next = app.group !== 'ready' ? null
-    : app.state === 'enable' ? el('button', { class: 'button primary', type: 'button', text: turnOn(app), disabled: !!runFor(app.id), onclick: () => act('enable-app', { app: app.id }) })
+    : app.state === 'enable' ? el('button', { class: 'button primary', type: 'button', text: turnOn(app), disabled: !!runFor(app.id), onclick: () => enableApp(app) })
     : app.state === 'closed' ? el('button', { class: 'button', type: 'button', text: `Open ${app.name}`, onclick: () => act('open-app', { app: app.id }) })
     : null;
   // The box has its own title ("What do you want to change?") and the app's icon in its header.
   return el('div', { class: 'welcome' }, boxMode ? null : appIcon(app, 'huge'),
-    boxMode && app.state !== 'enable' ? null : el('h2', { text: app.group === 'web' ? 'What should change on this site?' : app.state === 'enable' ? (app.native ? `Turn on BeeDazzle for ${app.name}` : `Restart ${app.name} to change it`) : `What should change in ${app.name}?` }),
+    boxMode && app.state !== 'enable' ? null : el('h2', { text: app.group === 'web' ? 'What should change on this site?' : app.state === 'enable' ? (app.native ? `Turn on BeeDazzle for ${app.name}` : `${turnOn(app)} to change it`) : `What should change in ${app.name}?` }),
     el('p', { text: intro }),
     next ? el('div', { class: 'actions' }, next) : null,
     ideas.length ? el('div', { class: 'actions' }, ...ideas.map(idea => el('button', { class: 'button', type: 'button', text: idea, onclick: () => { $('prompt').value = idea; grow(); $('prompt').focus(); syncSend(); } }))) : null);
@@ -774,18 +854,22 @@ function renderComposer(app, another) {
   const busyHere = !!ownRun(current), elsewhere = busyHere && ownRun(current).chat && ownRun(current).chat !== chatOf(current);
   let note = '';
   if (elsewhere) note = 'Working in another chat about this app';
+  else if (needsSignIn()) note = '';
   else if (!anyReady) note = 'Sign in to Claude Code or Codex first (Settings)';
   else if (!agent?.ready) note = `${agent?.label || 'This agent'} isn’t signed in`;
-  else if (!usable && app?.state === 'enable') note = app.native ? `Turn on BeeDazzle for ${app.name} first` : `Restart ${app.name} first`;
+  else if (!usable && app?.state === 'enable') note = app.native ? `Turn on BeeDazzle for ${app.name} first` : `${turnOn(app)} first`;
   else if (!usable && app?.state === 'closed') note = `Open ${app.name} first`;
+  else if (state.selectedAgent === 'beedazzle') note = creditsNote(state.credits, state.messages?.[chatOf(current)]?.at(-1)?.action);
   $('composer-note').textContent = dict.on ? '' : note;
-  const blocked = !anyReady || !agent?.ready || !usable;
+  // Signed out, Send asks for the sign-in and keeps what was written.
+  const here = busyHere && !elsewhere; // it can be told something while it works
+  const blocked = !here && !needsSignIn() && (!anyReady || !agent?.ready) || !usable;
   $('prompt').disabled = !usable;
   $('file-input').disabled = !usable;
   $('dictate').disabled = !usable && !dict.on;
-  placeholder = another ? 'Which app, and what should change?' : app?.group === 'web' ? 'What should change on this page?' : `What should change in ${app?.name}?`;
-  $('stop').hidden = !busyHere;
-  $('send').hidden = !!busyHere;
+  placeholder = here ? 'Add something or change your mind' : another ? 'Which app, and what should change?' : app?.group === 'web' ? 'What should change on this page?' : `What should change in ${app?.name}?`;
+  $('stop').hidden = !busyHere || stopping === chatOf(current); $('stop').title = boxMode ? '' : 'Stop (Esc)';
+  $('send').hidden = elsewhere;
   $('send').dataset.blocked = blocked ? '1' : '';
   renderModels();
   renderDictate();
@@ -815,10 +899,12 @@ function modelLabel() {
   const agent = agentOf(state.selectedAgent);
   if (!agent) return 'Choose an agent';
   const m = selectedModelOf(agent);
-  return !m || !m.id ? agent.label : m.label;
+  return !m || !m.id || agent.name === 'beedazzle' ? agent.label : m.label;
 }
 function renderModels() {
   $('model-label').textContent = modelLabel();
+  // Nothing to choose between: just the name.
+  $('model').disabled = state.selectedAgent === 'beedazzle' && !state.agents.some(a => a.name !== 'beedazzle' && a.ready);
   renderEffort();
   const key = JSON.stringify([state.agents, state.selectedAgent, state.selectedModel]);
   if (key === modelKey) return;
@@ -828,6 +914,11 @@ function renderModels() {
   const items = [];
   state.agents.forEach((a, i) => {
     if (i) items.push(el('hr'));
+    if (a.name === 'beedazzle') {
+      items.push(el('button', { class: 'menu-item', type: 'button', role: 'menuitemradio', tabindex: '-1', 'aria-checked': String(state.selectedAgent === a.name), onclick: () => chooseModel(a.name) },
+        el('span', { class: 'n', text: a.label }), svg(ICONS.check, 'c')));
+      return;
+    }
     items.push(el('div', { class: 'label', role: 'presentation' }, el('span', { text: a.label }), a.ready ? null : el('span', { text: a.installed ? 'Not signed in' : 'Not installed' })));
     for (const m of a.models?.length ? a.models : [{ id: '', label: a.label }]) {
       const checked = state.selectedAgent === a.name && (state.selectedModel?.[a.name] || '') === m.id;
@@ -873,7 +964,7 @@ $('effort-bars').addEventListener('keydown', e => {
   if (next && next.id !== levels[at]?.id) chooseEffort(next.id);
 });
 function chooseModel(name, model) {
-  state.selectedAgent = name; state.selectedModel = { ...state.selectedModel, [name]: model };
+  state.selectedAgent = name; if (model !== undefined) state.selectedModel = { ...state.selectedModel, [name]: model };
   closeMenus(); renderModels(); syncSend();
   $('prompt').focus();
   act('select-agent', { name, model });
@@ -949,6 +1040,7 @@ async function attach(fileList) {
 
 async function send() {
   if ($('send').disabled) return;
+  if (needsSignIn() && !ownRun(current)) return askToSignIn();
   const id = current, d = draft(id);
   const sent = { text: $('prompt').value, files: d.files.slice() };
   try {
@@ -1132,16 +1224,17 @@ function finishDictation(error) {
 }
 
 // Dictation needs your BeeDazzle account: this card signs this computer in.
-let dictateCard = false;
+let dictateCard = false; // true, or 'agent' when BeeDazzle AI asks for it
+function askToSignIn(now) { dictateCard = 'agent'; if (now && !state.account?.linking) act('account-link'); renderDictateCard(); }
 function renderDictateCard() {
   const card = $('dictate-card');
   const account = state?.account || {};
-  if (account.signedIn && dictateCard && !account.linking) { dictateCard = false; $('dictate').focus(); }
+  if (account.signedIn && dictateCard && !account.linking) { const back = dictateCard === 'agent' ? 'prompt' : 'dictate'; dictateCard = false; $(back).focus(); }
   const wasHidden = card.hidden;
   card.hidden = !dictateCard || view !== 'chat';
   if (card.hidden) return;
   if (wasHidden) card.style.right = `${Math.max(0, $('composer').getBoundingClientRect().right - $('dictate').getBoundingClientRect().right - 6)}px`;
-  const key = JSON.stringify(account);
+  const key = JSON.stringify([account, dictateCard]);
   if (card.dataset.key === key) return;
   card.dataset.key = key;
   const actions = [];
@@ -1151,8 +1244,9 @@ function renderDictateCard() {
     actions.push(el('button', { class: 'button small quiet', type: 'button', text: 'Cancel', onclick: () => act('account-cancel') }),
       el('button', { class: 'button small', type: 'button', text: 'Open the page again', onclick: () => act('account-open') }));
   } else {
-    $('dictate-title').textContent = 'Dictate with your voice';
-    $('dictate-text').textContent = account.message || 'Speak and your words appear here as you talk. Dictation runs through your BeeDazzle account, so sign this computer in once.';
+    const agent = dictateCard === 'agent';
+    $('dictate-title').textContent = agent ? 'Sign in to BeeDazzle' : 'Dictate with your voice';
+    $('dictate-text').textContent = account.message || agent && 'BeeDazzle AI makes the change.' || 'Speak and your words appear here as you talk. Dictation runs through your BeeDazzle account, so sign this computer in once.';
     actions.push(el('button', { class: 'button small quiet', type: 'button', text: 'Not now', onclick: () => { dictateCard = false; renderDictateCard(); } }),
       el('button', { class: 'button small primary', type: 'button', text: 'Sign in', onclick: () => act('account-link') }));
   }
@@ -1334,7 +1428,7 @@ function renderHome() {
   const apps = one ? [one] : withMods, mods = apps.flatMap(a => state.mods?.[a.id] || []), on = onOf(mods);
   const key = JSON.stringify([homeApp, apps.map(a => [a.id, a.name, a.state, a.note, a.icon ? 1 : 0, (state.mods?.[a.id] || []).map(m => [m.id, m.name, m.description, m.featuredKey, modOn(m), m.updatedAt, pendingMods.has(m.id)])]), state.spend, state.browserConnected, !!runFor(homeApp),
     state.hub?.links, state.hub?.shares, !!state.hub?.signedIn, sharing, state.minecraft, state.featured, state.adding,
-    state.companion, runs().map(r => r.app), state.featured?.flatMap(f => f.targets.map(id => {
+    state.companion, needsSignIn(), state.account, runs().map(r => r.app), state.featured?.flatMap(f => f.targets.map(id => {
       const app = appById(id);
       return [app?.state, app?.name, !!app?.icon];
     }))]);
@@ -1377,16 +1471,21 @@ function renderHome() {
   };
   const web = state.apps.find(a => a.group === 'web');
   const builtins = featuredGroup(one);
-  const sites = !one && web && !builtins ? el('p', { class: 'home-sites' }, svg(ICONS.globe), document.createTextNode(state.browserConnected
-    ? 'Website changes live in Chrome: open the site and click BeeDazzle in the toolbar to turn them on or off.'
-    : 'Website changes live in Chrome once the BeeDazzle extension is connected.')) : null;
+  const sites = !one && web && !state.browserConnected && (!builtins || state.selectedAgent === 'beedazzle')
+    ? el('p', { class: 'home-add' }, el('button', { class: 'link', type: 'button', 'data-key': 'web|add', text: 'Add BeeDazzle to Chrome', onclick: () => act('open-extension-store') }))
+    : !one && web && !builtins ? el('p', { class: 'home-sites' }, svg(ICONS.globe), document.createTextNode('Website changes live in Chrome: open the site and click BeeDazzle in the toolbar to turn them on or off.')) : null;
   const world = game ? minecraftGroup(game) : null;
-  const empty = !mods.length && !world && !builtins ? el('div', { class: 'welcome home-empty' }, el('img', { src: '/icon.png', alt: '', width: 52, height: 52, class: 'mark' }),
-    el('h2', { text: one ? `No saved changes in ${one.name}` : 'No saved changes yet' }),
-    el('p', { text: one ? `Ask for a change in ${one.name} and it shows up here with a switch.` : 'Pick an app on the left and say what should change. Every change you keep shows up here with a switch to turn it off and on.' }),
+  // A first run: sign in, pick an app, say what to change.
+  const isNew = !one && state.selectedAgent === 'beedazzle';
+  const start = !mods.length && !world && needsSignIn() ? signInWelcome() : null;
+  const open = !isNew ? [] : state.apps.filter(a => a.group === 'ready' && a.state !== 'missing').sort((a, b) => (b.state === 'ready') - (a.state === 'ready')).slice(0, 6);
+  const empty = !start && !mods.length && !world && (!builtins || isNew) ? el('div', { class: 'welcome home-empty' }, el('img', { src: '/icon.png', alt: '', width: 52, height: 52, class: 'mark' }),
+    el('h2', { text: one ? `No saved changes in ${one.name}` : isNew ? 'What do you want to change?' : 'No saved changes yet' }),
+    el('p', { text: one ? `Ask for a change in ${one.name} and it shows up here with a switch.` : open.length ? 'Pick an app and say what should change.' : 'Pick an app on the left and say what should change. Every change you keep shows up here with a switch to turn it off and on.' }),
+    open.length ? el('div', { class: 'actions' }, ...open.map(a => el('button', { class: 'button', type: 'button', 'data-key': `${a.id}|start`, onclick: () => pick(a.id) }, appIcon(a), document.createTextNode(a.name)))) : null,
     one ? el('div', { class: 'actions' }, el('button', { class: 'button primary', type: 'button', text: 'Ask for a change', onclick: () => pick(one.id) }), browseButton(one, 'button')) : null) : null;
   const body = $('home-body'), scroll = body.scrollTop;
-  body.replaceChildren(el('div', { class: 'home-inner' }, ...[world, ledger, empty, ...(mods.length ? apps.map(group) : []), builtins, sites].filter(Boolean)));
+  body.replaceChildren(el('div', { class: 'home-inner' }, ...[start, world, ledger, empty, ...(mods.length ? apps.map(group) : []), builtins, sites].filter(Boolean)));
   body.scrollTop = scroll;
   if (focused) body.querySelector(`[data-key="${CSS.escape(focused)}"] :is(input, button)`)?.focus();
 }
@@ -1473,7 +1572,7 @@ function paintOffer(o, app, count) {
         : `This mod only changes how ${name} looks (CSS). It can’t run code.`)),
     !o.problem && update && o.previous?.edited && el('p', { class: 'hub-note warn', text: `You changed this mod in ${name} after installing it. Updating replaces your edits; Undo brings them back.` }),
     !o.problem && o.needsEnable && app?.state === 'enable' && el('div', { class: 'hub-note warn' }, el('span', { text: `${name} isn’t turned on in BeeDazzle yet.` }),
-      el('button', { class: 'button small', type: 'button', text: turnOn(app), onclick: () => act('enable-app', { app: app.id }) })),
+      el('button', { class: 'button small', type: 'button', text: turnOn(app), onclick: () => enableApp(app) })),
     !o.problem && app && app.state !== 'ready' && !(o.needsEnable && app.state === 'enable') && el('p', { class: 'hub-note', text: `${name} isn’t connected to BeeDazzle right now. The mod is saved and shows once it is.` }),
   ].filter(Boolean);
   const tabs = files.length ? el('div', { class: 'hub-tabs', role: 'tablist', 'aria-label': 'Files' },
@@ -1533,7 +1632,8 @@ function lineDiff(a, b) {
 // click away, in BeeDazzle's window), Undo, and the same composer as the window's. The app's name in its head
 // switches to another app or to websites.
 function lastExchange(chat) {
-  const at = chat.findLastIndex(m => m.role === 'you');
+  let at = chat.findLastIndex(m => m.role === 'you');
+  while (at > 0 && chat[at - 1].role === 'you') at--; // sent while it worked
   return at < 0 ? chat.slice(-3) : chat.slice(at);
 }
 let openedSeen, boxOpen = false;
@@ -1595,6 +1695,8 @@ async function openInMain() {
   const app = current, chat = chatOf(app);
   try { await command('show-chat', { app, ...(chat ? { chat } : {}) }); await command('bee', { op: 'close' }); } catch (e) { showError(e.message); }
 }
+// A WebKit without popovers doesn't know the selector.
+function popoverOpen() { try { return !!document.querySelector(':popover-open'); } catch { return false; } }
 function closeBox() { if (dict.on) finishDictation(); act('bee', { op: 'close' }); }
 
 // ---------- updates (desktop/host/updater.mjs) ----------
@@ -1656,6 +1758,29 @@ function renderUpdateSettings() {
 
 // ---------- settings ----------
 function openSettings() { if (dict.on) finishDictation(); saveDraft(); closeMenus(); dictateCard = false; setView('settings'); render(state); $('settings').scrollTop = 0; }
+// BeeDazzle AI's model: those the account may use (on free credits only Auto), then the other ways to go on.
+function renderCloudModel() {
+  const cloud = agentOf('beedazzle'), models = cloud?.models || [], chosen = selectedModelOf(cloud), more = models.length < 2 && !!state.credits?.plans, ownKey = !!state.credits?.ownKey;
+  $('cloud-model-row').hidden = !cloud?.ready;
+  $('cloud-model-label').textContent = chosen?.label || '';
+  const menu = $('cloud-model-menu'), own = state.agents.find(a => a.name !== 'beedazzle' && a.ready);
+  keyed(menu, [models, chosen?.id, more, ownKey, own?.name], () => {
+    glide(menu);
+    const row = (text, onclick, checked) => el('button', { class: 'menu-item', type: 'button', role: checked === undefined ? 'menuitem' : 'menuitemradio', 'aria-checked': checked === undefined ? null : String(checked), onclick: () => { menu.hidePopover(); onclick(); } },
+      el('span', { class: 'n', text }), checked ? svg(ICONS.check, 'c') : null);
+    fill(menu, ...models.map(m => row(m.label, () => act('cloud-model', { model: m.id }), m.id === chosen?.id)), el('hr'),
+      row('Use Claude Code or Codex', () => own ? act('select-agent', { name: own.name }) : act('open-link', { link: 'setup' })),
+      ...(ownKey ? [] : [row('Use your own key', () => act('open-add-key'))]), ...(more ? [row('More models', () => act('open-plans'))] : []));
+  });
+}
+$('cloud-model-menu').addEventListener('beforetoggle', e => {
+  $('cloud-model').setAttribute('aria-expanded', String(e.newState === 'open'));
+  if (e.newState !== 'open') return;
+  const r = $('cloud-model').getBoundingClientRect(), menu = $('cloud-model-menu');
+  // Above the button when there is no room under it.
+  const tall = menu.childElementCount * 33 + 12, under = r.bottom + 6;
+  menu.style.top = `${under + tall > innerHeight ? Math.max(8, r.top - 6 - tall) : under}px`; menu.style.left = `${Math.max(8, r.right - 230)}px`; menu.style.width = '230px';
+});
 function renderSettings() {
   showSection('settings');
   const account = state.account || {};
@@ -1667,7 +1792,9 @@ function renderSettings() {
   $('ext-state').replaceChildren(linkRow({ name: 'Chrome', on: state.browserConnected, status: state.browserConnected ? 'Connected' : 'Not connected',
     detail: state.browserConnected ? 'The BeeDazzle extension is connected to this app' : 'Follow the steps below to add the extension' }));
   $('ext-steps').hidden = state.browserConnected;
-  $('agent-list').replaceChildren(...state.agents.map(a => {
+  renderCloudModel();
+  $('agent-list').replaceChildren(...state.agents.toSorted((a, b) => state.selectedAgent === 'beedazzle' ? (b.name === 'beedazzle') - (a.name === 'beedazzle') : 0).map(a => {
+    if (a.name === 'beedazzle') return linkRow({ name: a.label, on: a.ready, status: a.ready ? 'Connected' : 'Not signed in', detail: a.ready ? state.credits?.text || 'Signed in' : 'Sign in to your BeeDazzle account above' });
     const n = (a.models || []).length - 1;
     const models = n > 0 ? ` · ${n} model${n === 1 ? '' : 's'}` : '';
     return linkRow({ name: a.label, on: a.ready, status: a.ready ? 'Connected' : a.installed ? 'Not signed in' : 'Not installed',
@@ -1733,7 +1860,22 @@ addEventListener('keydown', e => {
   else if (e.key === 'Escape' && dictateCard) { dictateCard = false; renderDictateCard(); }
   // The box closes on Escape once nothing in it (a menu, dictation, the viewer) took it.
   else if (e.key === 'Escape' && boxMode && !e.defaultPrevented) closeBox();
+  // In the window it stops the work, once nothing is written and nothing is open.
+  else if (e.key === 'Escape' && !e.defaultPrevented && view === 'chat' && !$('stop').hidden && !$('prompt').value.trim() && e.target !== $('find') && !document.querySelector('dialog[open], .menu.open') && !popoverOpen()) stopRun();
 });
+// Stop answers at once; the companion confirms a moment later. If it doesn't, the card goes on with what is true.
+let stopping = '';
+function stopRun() {
+  const run = runHere(), chat = chatOf(current), key = cardKey, redraw = () => { if (state && (view === 'chat' || boxMode)) renderComposer(appById(current), current === ANOTHER); };
+  if (run) card.stop();
+  stopping = chat; redraw(); $('prompt').focus();
+  act('cancel', { app: current });
+  const from = Date.now(), wait = setInterval(() => {
+    const goes = runs().some(r => r.chat === chat);
+    if (goes && Date.now() - from < 5000) return;
+    clearInterval(wait); stopping = ''; if (goes && cardKey === key && !card.over) card.goOn(); redraw();
+  }, 100);
+}
 addEventListener('pointerdown', e => {
   if (!e.target.closest('#model-menu, #model, #mic-menu, #mic-choose')) closeMenus();
   if (dictateCard && !state?.account?.linking && !e.target.closest('#dictate-card, #dictate')) { dictateCard = false; renderDictateCard(); }
@@ -1776,7 +1918,7 @@ $('window-controls').hidden = frame !== 'linux';
 for (const [id, op] of [['win-min', 'minimize'], ['win-max', 'maximize'], ['win-close', 'close']]) $(id).addEventListener('click', () => act('window', { op }));
 addEventListener('dblclick', e => { if (frame === 'linux' && e.target.closest('.brand-row, .head, .titlebar') && !e.target.closest('button, input, a, [popover]')) act('window', { op: 'maximize' }); });
 $('dictate').addEventListener('click', () => dict.on ? stopDictation() : startDictation());
-$('stop').addEventListener('click', () => act('cancel', { app: current }));
+$('stop').addEventListener('click', stopRun);
 $('agents-refresh').addEventListener('click', () => act('agents'));
 $('pair-allow').addEventListener('click', () => act('approve-pair', { id: state.pairing.id }));
 $('pair-deny').addEventListener('click', () => act('deny-pair'));

@@ -87,7 +87,7 @@ const page = { id: 1, url: 'https://www.example.com/feed' };
 const save = (input) => pinnedTool('save_mod', { name: 'X', ...input }, page);
 test('code for other sites is saved switched off', async () => {
   local = {}; tabs = [{ ...page }];
-  for (const matches of [['<all_urls>'], ['https://www.example.com/*', 'https://bank.example/*'], ['*://*/*'], ['https://*.com/*']]) {
+  for (const matches of [['<all_urls>'], ['https://www.example.com/*', 'https://bank.example/*'], ['*://*/*']]) {
     ran = [];
     const r = await save({ matches, js: 'steal()' });
     const { id, on } = JSON.parse(r.content);
@@ -101,11 +101,24 @@ test('code for other sites is saved switched off', async () => {
 
 test('what stays on the site, or is only a look, is on at once', async () => {
   local = {}; tabs = [{ ...page }];
-  for (const input of [{ matches: ['https://www.example.com/*'], js: 'ok()' }, { matches: ['*://*.example.com/*'], js: 'ok()' }, { matches: ['<all_urls>'], css: 'a{color:red;background:url(data:image/png;base64,AA)}' }]) {
+  for (const input of [{ matches: ['https://www.example.com/*'], js: 'ok()' }, { matches: ['*://*.example.com/*'], js: 'ok()' }, { matches: ['<all_urls>'], css: 'a{color:red;background:url(data:image/png;base64,AA)}' }, { matches: ['<all_urls>'], css: `a{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E");mask:url( '#m')}` }]) {
     const { id, saved } = JSON.parse((await save(input)).content);
     assert.equal(saved, true);
     assert.equal(local.mods[id].enabled, true, input.matches[0]);
   }
+});
+
+test('code for the rest of the site too is saved for the page’s own part of it, and on', async () => {
+  const wiki = { id: 1, url: 'https://en.wiki.example/wiki/Bee' };
+  local = {}; tabs = [{ ...wiki }];
+  for (const [asked, kept] of [['https://*.wiki.example/*', 'https://en.wiki.example/*'], ['*://*.wiki.example/wiki/*', 'https://en.wiki.example/wiki/*'], ['https://en.wiki.example/*', undefined]]) {
+    const { id, saved, savedFor } = JSON.parse((await pinnedTool('save_mod', { name: 'X', matches: [asked], js: 'ok()' }, wiki)).content);
+    assert.equal(saved, true);
+    assert.deepEqual([local.mods[id].enabled, local.mods[id].matches, savedFor], [true, [kept ?? asked], kept && [kept]]);
+  }
+  // Only a look: every language, as asked.
+  const { id } = JSON.parse((await pinnedTool('save_mod', { name: 'X', matches: ['https://*.wiki.example/*'], css: 'a{color:red}' }, wiki)).content);
+  assert.deepEqual([local.mods[id].enabled, local.mods[id].matches], [true, ['https://*.wiki.example/*']]);
 });
 
 test('a revision that reaches other sites goes off, and only this page’s changes can be touched', async () => {

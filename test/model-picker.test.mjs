@@ -25,7 +25,7 @@ const server = http.createServer(async (req, res) => {
   for await (const part of req) text += part;
   const body = text ? JSON.parse(text) : {}, url = req.url.split('?')[0];
   const json = (data, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(data)); };
-  if (url === '/v1/ai/balance') return json({ available: true, credits: { granted: true, left_usd: 5, grant_usd: 10, spots_left: 1 }, models: [] });
+  if (url === '/v1/ai/balance') return json({ available: true, credits: { granted: true, left_usd: 1.5, grant_usd: 2, spots_left: 1000000 }, models: [] });
   if (url === '/v1/ai/openai/v1/chat/completions') {
     ai.asked.push(body);
     req.socket.on('error', () => {});

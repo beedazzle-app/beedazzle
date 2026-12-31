@@ -249,7 +249,8 @@ export class Renderer {
   async checkOrigin() { if (!await this.evaluate(guard(this.app))) throw new Error('This window left the selected app.'); }
   async screenshot(input) {
     await this.checkOrigin();
-    const options = { format: 'png', captureBeyondViewport: !!input.full_page };
+    // compact: a JPEG, for BeeDazzle AI, whose requests carry every picture of the run.
+    const options = { ...(input.compact ? { format: 'jpeg', quality: 80 } : { format: 'png' }), captureBeyondViewport: !!input.full_page };
     if (input.full_page) {
       const metrics = await this.cdp.send('Page.getLayoutMetrics'); const size = metrics.cssContentSize || metrics.contentSize;
       if (size.width * size.height > 24_000_000 || size.height > 20000 || size.width > 8000) throw new Error('This document is too large for one screenshot. Capture the visible window instead.');
@@ -257,7 +258,7 @@ export class Renderer {
     }
     const { data } = await this.cdp.send('Page.captureScreenshot', options);
     await this.checkOrigin();
-    return { content: [{ type: 'image', mimeType: 'image/png', data }] };
+    return { content: [{ type: 'image', mimeType: `image/${options.format}`, data }] };
   }
   async act(input) {
     await this.checkOrigin();

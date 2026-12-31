@@ -8,7 +8,9 @@ Change any website or desktop app by asking your AI agent. Changes stay until yo
 
 ## Install
 
-You need [Claude Code](https://claude.com/claude-code) or [Codex](https://chatgpt.com/codex/), signed in. No API key.
+To change websites, add the [Chrome extension](https://chromewebstore.google.com/detail/beedazzle/jmoopafffmkmfelghfnokdpeinhifgba) and sign in. Every account gets $2 of free credits, once.
+
+To change desktop apps, with the same sign-in or your own [Claude Code](https://claude.com/claude-code) or [Codex](https://chatgpt.com/codex/):
 
 1. **Get the app.** [Download it](https://beedazzle.app/docs), or use a terminal:
 
@@ -18,7 +20,7 @@ You need [Claude Code](https://claude.com/claude-code) or [Codex](https://chatgp
    | Linux, x64 | `curl -fsSL https://beedazzle.app/install-linux.sh \| bash` |
    | Windows 10/11, x64 (PowerShell) | `irm https://beedazzle.app/install-windows.ps1 \| iex` |
 
-2. **Add the [Chrome extension](https://chromewebstore.google.com/detail/beedazzle/jmoopafffmkmfelghfnokdpeinhifgba)** to change websites. Keep the app open and it connects by itself. On a Mac, the app can also [change Safari and Chrome without it](desktop/README.md#safari-and-chrome).
+2. **Keep the app open** and the extension connects to it by itself. On a Mac, the app can also [change Safari and Chrome without it](desktop/README.md#safari-and-chrome).
 
 The Mac app isn't notarized yet and the Windows app isn't code-signed, so your computer may warn you.
 
@@ -47,22 +49,22 @@ Apps on disk are never modified. Web-based apps reopen once so BeeDazzle can con
 
 [beedazzle.app/mods](https://beedazzle.app/mods) has changes other people share. You can read a mod's code, install it, remix it or suggest a change. Some [come with the app](docs/SHOWCASE.md), like a 3D record store for Spotify and a SpaceX theme for Discord.
 
-## Account (optional)
+## Account
 
 Sign in at [beedazzle.app](https://beedazzle.app) for:
 
 - **Sync:** your changes to websites on all your computers
 - **Other agents:** Gemini CLI, Cursor, Claude.ai, ChatGPT or anything that speaks MCP, at `https://api.beedazzle.app/mcp`
-- **BeeDazzle AI:** Claude and GPT models without your own agent ([pricing](https://beedazzle.app/pricing))
+- **BeeDazzle AI:** Claude and GPT models ([pricing](https://beedazzle.app/pricing))
 - **Agent servers:** small Linux servers your agent can set up and run things on
 - **Dictation**, sharing mods, and a log of everything your agents did
 
 ## How it works
 
 ```
- Claude Code / Codex ──▶ BeeDazzle app ──▶ your desktop apps
-                              │
-                              └──▶ Chrome extension ──▶ your tabs
+ BeeDazzle AI, Claude Code or Codex ──▶ BeeDazzle app ──▶ your desktop apps
+                                             │
+                                             └──▶ Chrome extension ──▶ your tabs
 
  Any other agent ──▶ api.beedazzle.app ──▶ Chrome extension ──▶ your tabs
 ```

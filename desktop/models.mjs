@@ -18,6 +18,9 @@ export const AGENTS = {
   ] },
   // Until Codex has written its model list (models_cache.json), it runs on its own model.
   codex: { label: 'Codex', models: [{ id: '', label: 'Codex', efforts: CODEX_EFFORTS }] },
+  // Runs in the app itself, on the BeeDazzle account (cloud-agent.mjs). Which models an account may use is the
+  // server's to say (cloudModels); everyone starts on Auto.
+  beedazzle: { label: 'BeeDazzle AI', models: [{ id: 'claude-auto', label: 'Auto', efforts: [], default: true }] },
 };
 export const MODEL = /^[a-zA-Z0-9][a-zA-Z0-9._:\-\[\]]{0,80}$/;
 // Codex keeps the models this account can use, and each one's thinking levels, in models_cache.json.
@@ -72,4 +75,10 @@ export const modelChoices = models => models.map(m => ({ id: m.id, label: m.labe
 export function resolveChoice(models = [], model = '', effort = '') {
   const chosen = models.find(m => m.id === model) || models.find(m => m.default) || models[0];
   return { model: chosen?.id || '', effort: pickEffort(chosen?.efforts || [], effort) };
+}
+// The models in the account's balance that BeeDazzle AI runs here (Claude's), Auto first; only Auto until it is known.
+export function cloudModels(balance) {
+  const [auto] = AGENTS.beedazzle.models;
+  const more = (Array.isArray(balance?.models) ? balance.models : []).filter(m => typeof m?.id === 'string' && /^claude-/.test(m.id) && MODEL.test(m.id) && m.id !== auto.id);
+  return [auto, ...more.slice(0, 12).map(m => ({ id: m.id, label: String(m.label || m.id).slice(0, 40), efforts: [] }))];
 }

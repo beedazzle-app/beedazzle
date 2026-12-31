@@ -32,6 +32,13 @@ test('enabling the actual app restarts it once and reapplies saved changes', asy
   assert.equal(f.state.installed.discord.binding.pid, 111); assert.equal(f.harness.info.discord.status, 'ready');
   assert.equal(f.applied[0].mods[0].id, 'paper'); assert(f.saves() >= 2);
 });
+test('Open for an app that turns out to be open leaves it alone; Restart restarts it', async () => {
+  const f = fixture(); await assert.rejects(f.harness.enable('discord', { closed: true }), e => e.open === true);
+  assert.equal(f.launches.length, 0); assert.equal(f.state.installed.discord.enabled, false);
+  await f.harness.enable('discord'); assert.equal(f.launches.length, 1);
+  const closed = fixture(); closed.setPID(0); await closed.harness.enable('discord', { closed: true });
+  assert.equal(closed.launches[0].expectedPID, 0); assert.equal(closed.state.installed.discord.enabled, true);
+});
 test('Mac: quitting stays closed; an ordinary later launch reconnects and restores', async () => {
   const f = fixture({ installed: {} }, 'darwin'); await f.harness.enable('discord'); await f.harness.refresh();
   f.setPID(0); await f.harness.refresh(); await f.harness.refresh();

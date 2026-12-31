@@ -4,6 +4,14 @@
 
 Start with [the engine guide](../desktop/SHARED-ENGINES.md) to test an unfamiliar app. Built-in agents use local subscription sign-ins, reject API-key fallbacks and run until finished or stopped.
 
+## The first change, with BeeDazzle AI
+
+1. Add the extension in a new Chrome profile. A page opens: **Sign in to start**.
+2. Sign in. The same tab comes back and asks **What bugs you online?**
+3. Pick one. The site opens, the panel beside it, and the change is made. It is still there after a reload.
+
+Nothing else is needed: no app, no key, no switch in Chrome. A change that needs JavaScript shows **Show me the switch** in the chat, and carries on by itself once **Allow User Scripts** is on. Typing in the panel before signing in works too: the request is sent once you are signed in.
+
 ## The side toggle
 
 Quit the previous BeeDazzle, open this build, and switch to an app. Click its bee tab and use **What do you want to change?**. There is one request box: type your change and optionally use **Attach files**, drag/drop or paste files copied in Finder. [Attachment limits and supported previews](../desktop/ATTACHMENTS.md).
@@ -30,13 +38,13 @@ Prerequisites: Chrome 135+ and a signed-in Claude Code or Codex CLI. Installing/
 
 1. Open **BeeDazzle.app**. The window should show **Your agent is ready**. If not, sign in through your agent and click **Refresh agents**.
 2. Click **Optional Chrome extension…**. Chrome opens [BeeDazzle in the Chrome Web Store](https://chromewebstore.google.com/detail/beedazzle/jmoopafffmkmfelghfnokdpeinhifgba); click **Add to Chrome**.
-3. Keep the BeeDazzle app open. The setup page Chrome opens connects to it by itself and ticks each step. (A copy not from the store shows a six-digit code to approve in the BeeDazzle app.)
+3. Keep the BeeDazzle app open. The page Chrome opens connects to it by itself and ticks each step (if it asks you to sign in instead, click **I use Claude Code or Codex**). (A copy not from the store shows a six-digit code to approve in the BeeDazzle app.)
 4. In the extension, expand **Try it in 10 seconds**, click **Open test page**, then **Calm colors**. The page should turn cream/green. Click **Hide clutter**: the ad and trending sidebar should disappear. Refresh: both changes should persist. **Undo last change** should restore the sidebar; another Undo should restore the colors.
 5. Ask: **“Make the article text larger, use a cream background, and remove the ad and trending sidebar.”** Your agent should start automatically and the panel should show the actual result. Refresh, then Undo to check persistence and rollback.
 
 No BeeDazzle sign-up, API key, token copy, terminal command or global MCP edit is required in this flow. Keep the BeeDazzle app open. If you still have a copy loaded with Load unpacked, remove it in `chrome://extensions` once the store copy is connected.
 
-CSS needs no extra switch. If a request needs JavaScript, the extension tells you to turn on **Extensions → BeeDazzle → Details → Allow User Scripts**. Turn it on and send that request again. Chrome blocks changes to its own settings pages and the Web Store.
+CSS needs no extra switch. If a request needs JavaScript, the chat shows **Show me the switch**. Turn on **Allow User Scripts** there, and the request carries on. Chrome blocks changes to its own settings pages and the Web Store.
 
 ## Mac: change your installed apps
 
@@ -63,6 +71,6 @@ For an offline test, expand **Browser extension & testing → Open local reconst
 | Tab changed site during a request | The request is blocked intentionally. Send it again on the intended site. |
 | Installed app never connects | Finish signing in in the official app, then Reconnect. The app must expose a local renderer endpoint. Versions that block it show a blocker; BeeDazzle does not patch their binaries. |
 | App declined to quit | Finish any save or confirmation, quit it yourself, then Reconnect. BeeDazzle does not force-quit it. |
-| Agent errors or runs out of usage | The error is shown directly. Check the agent itself; BeeDazzle does not provide a funded model account. |
+| Agent errors or runs out of usage | The error is shown directly. Check the agent itself, or pick BeeDazzle AI in the panel's model picker. |
 
 The two-minute target has not yet been timed with a new user. Offline tests and native compilation pass. The automated renderer test exercises an isolated fixture, not a signed-in Discord/Notion account. The final real-app/agent acceptance test still needs to be performed on the user’s Mac.

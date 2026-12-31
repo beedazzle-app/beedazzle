@@ -30,10 +30,15 @@ This is about what people read. Code, the API, storage keys, tool names and anal
 | Claude Code, Codex, ChatGPT, Cursor... acting through BeeDazzle | an **agent** ("Connect an agent", "your agent") | assistant, bot, AI client, MCP client (outside setup steps) | everywhere |
 | What an agent signs in with | an **agent token** (**Revoke**) or a **connector** (**Disconnect**) | API token, key (for these), app password | Connect, Security, emails |
 | Everything at once | **Disconnect everything** | panic, kill switch, revoke all | Security, emails |
-| Where the model that answers runs | **Local** (Claude Code or Codex, through the BeeDazzle app) or **Cloud** (BeeDazzle AI, your own key) | on-device, remote, hosted, provider, mode | the panel's model picker |
-| AI BeeDazzle pays for | **BeeDazzle AI** | BeeDazzle Cloud AI, hosted AI, our model | panel, Advanced settings, dashboard Usage |
-| BeeDazzle choosing the model for each request | **Auto** ("Auto picks Haiku for most changes and Sonnet for harder ones") | router, routing, smart mode, classifier | the panel's model picker, Advanced settings, Usage, /pricing |
-| What BeeDazzle AI spends | **credits** ("$10 of free credits", "credits left") | balance, tokens (for money), quota | Usage, panel, Advanced settings |
+| Where the model that answers runs | **Local** (Claude Code or Codex, through the BeeDazzle app) or **Cloud** (BeeDazzle AI, your own key); with BeeDazzle AI alone there is nothing to choose, so neither word shows | on-device, remote, hosted, provider, mode | the panel's model picker |
+| What answers when nobody chose anything: said first, before agents and keys | **BeeDazzle AI** | BeeDazzle Cloud AI, hosted AI, our model | panel, Advanced settings, the app, dashboard Usage |
+| BeeDazzle choosing the model for each request | **Auto** ("Auto picks Haiku for most changes and Sonnet for harder ones") | router, routing, smart mode, classifier | the panel's model picker, Advanced settings, the app's Settings, Usage, /pricing |
+| The ways past free credits, in this order | **See plans** (**More models** in the model picker), then **Add your own key** (**Use your own key** in the picker); the plans only while they are on sale | Upgrade, Unlock, Go Pro | panel, Advanced settings, app |
+| What the AI is doing right now, on the working screen's card | one of the lines in `extension/work.js` (`PHASES`): **Thinking**, **Reading the page** (in the app: **Reading Discord**), **Making “Dark mode”**, **Done**… | the tool's or model's name, tokens, code, selectors | panel, app |
+| Speaking up while the AI works | the box says **Add something or change your mind**, the card answers **Got it**; **Stop** (always with the word) ends the work, the chat says “Stopped.” | interrupt, steer, abort, cancel, queue | panel, app |
+| What the AI did on the way to an answer | **steps** ("3 steps") | tool calls, actions, operations | panel, app |
+| A sign-in that waits in another tab | **Finish signing in**; **Reopen** brings the tab back | pending, awaiting approval | panel, menu, welcome page |
+| What BeeDazzle AI spends | **credits** ("$2 of free credits", "credits left") | balance, tokens (for money), quota | Usage, panel, Advanced settings |
 | AI a change uses by itself while a page is open | the change **uses AI**; **Allow** / **Not now**, later **Stop**; what a plan includes is **AI answers** ("10,000 AI answers for your changes every month") | AI calls, tokens, requests, inference, allowance, quota | the window that asks, panel, hub install window, /pricing, Plan, Usage |
 | A person's own Anthropic/OpenAI key | **your own key** (an **API key** where the provider calls it that); **Add** / **Remove** | secret, token | Usage `#keys`, Advanced settings |
 | Where credits and requests are shown | **Usage** | Billing, Credits page, Spend | dashboard nav, panel, Advanced settings |
@@ -51,7 +56,7 @@ This is about what people read. Code, the API, storage keys, tool names and anal
 | A server's address | its **web address**; **Take offline** | URL, endpoint, route, domain | Servers |
 | What opens a shell on a server | an **SSH key** (**New SSH key**, **Revoke**) | credential, keypair, token | Servers |
 | Where requests come from | an **IP address**; **Mark as known**, "known" / "unknown" | IP, address, trusted, untrusted | Security `#ips`, emails |
-| Chrome's own switch | **Allow User Scripts** (Chrome's words, keep the capitals) | user scripts permission, developer mode | everywhere |
+| Chrome's own switch, asked for only when a change needs it | **Allow User Scripts** (Chrome's words, keep the capitals); **Show me the switch** | user scripts permission, developer mode | everywhere |
 | The browser in general | **Chrome** (BeeDazzle runs in Chrome); "browser" only for a linked one, above | Chromium | everywhere |
 | A conversation | a **chat** ("New chat", "Recent chats", "Delete chat") | thread, conversation, session | panel, app |
 | Asking | **Ask for a change**, "Describe a change", "What do you want to change?" | prompt, query, command | panel, app, menu |

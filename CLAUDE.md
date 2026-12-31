@@ -15,27 +15,37 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
   self-contained), palette.js (the Ctrl+Shift+K menu), quickpanel.* (the side panel: one chat about the current site, a model picker with Local models (the
   app's Claude Code/Codex) and Cloud ones (BeeDazzle AI, an own key), the site's changes behind the site name, and dictation through dictate.js; mic.html asks
   for the microphone once, since the side panel can't), sidepanel.* (the older full panel, now "Advanced settings"),
+  work.js (what the AI is doing, as data for the working screen: phases, words, cats, how far a half-written change has got; the app has the same file
+  byte for byte), working.js (keeps that for each request in session storage, `work:<chat>`), work-card.* (the card in the panel that draws it: the cat,
+  the words and the honeycomb; test/visual/quickpanel.html?state=play plays a recorded request through the real code), cats/ (its bee cats, built from the website's web/cats),
+  preview.js (a change's finished CSS rules on the page while it is still being written, API mode, under the checks of a save),
+  inbox.js (messages sent into a request while it runs: which moment of the loops in agent.js and providers.js takes them),
   agent.js (the prompt, tools and Claude loop for API mode), providers.js (API mode with the user's own key: Anthropic,
   and OpenAI, Google Gemini and OpenRouter through one Chat Completions loop; and "BeeDazzle", BeeDazzle AI on the
-  account's free credits, signed in with the panel's token, the default for a signed-in person without a key of their own),
-  credits.js (the credits left, from GET /v1/ai/balance, for the panel and Advanced settings), shared.js (mod storage and
+  account's free credits, signed in with the panel's token, the default for anyone without the app, a key or a linked agent: `startMode`; on free credits the server's `models` list holds Auto alone, `usableModel`),
+  welcome.* (the page a new install opens: sign in, then pick a first change, which background.js `runFirstTry` sends once the site has loaded; ideas.js has the panel's), connect-app.* (the checklist
+  for Claude Code or Codex through the app),   credits.js (the credits left, from GET /v1/ai/balance, for the panel and Advanced settings), shared.js (mod storage and
   user-script registration), change-ai.js (AI inside changes: a change's JavaScript calls `await askAI(name, text)`, answered from the instructions saved
   in its `ai` through the API, after the person allowed it in ai-allow.html; answers are remembered by hash), ai-jobs.mjs (the shape of those
-  instructions and the advice to agents; the API has the same file byte for byte, so change both), analytics.js (usage analytics, docs/ANALYTICS.md: a fetch batcher to beedazzle.app/ph that pages hand
+  instructions and the advice to agents, with a worked example that test/change-ai-example.test.mjs runs; the API has the same file byte for byte, so change both), analytics.js (usage analytics, docs/ANALYTICS.md: a fetch batcher to beedazzle.app/ph that pages hand
   their events to the background through; "Share usage analytics" in the panel's bee menu and Advanced settings; a
-  development copy never sends). The panel offers "Use BeeDazzle AI" while the app isn't ready. The mod hub is hub.js + hub-install.*: beedazzle.app asks to install a mod through
+  development copy never sends). The panel offers "Use BeeDazzle AI" while the app isn't ready. A sign-in goes back to where it began, and a request typed before it is sent after it.
+  A first install from a mod's page goes back to that page instead (hub.js `backToMod`), and that page can show Chrome's switch (`beedazzle-scripts-show`).
+  Chrome's Allow User Scripts is asked for only when a save was refused for it (`needScripts`): one card in the chat, and the request goes out again once it is on. test/onboarding.test.mjs has all of this. The mod hub is hub.js + hub-install.*: beedazzle.app asks to install a mod through
   `externally_connectable`, the extension fetches that exact version and checks its sha. One real click there installs the newest version of a mod BeeDazzle
   made or approved (`justClicked`: looked for in the page from the extension's own world); anything else is asked about in its own window; hourly
   update checks offer new versions and turn off mods BeeDazzle took down; "Share publicly" hands a draft to the website.
   The panel and the menu wear the site's look (white, black type, honey yellow #FFD739, a serif for headings)
   and follow the system light/dark setting; the menu's glow is honey. store/art.html (the Chrome Web Store images,
-  `bash store/render.sh`, which also screenshots the extension via store/capture.mjs) follows the same look.
+  `bash store/render.sh`) follows the same look.
 - `extension/featured/`: the six built-in mods (Record room, Liftoff, Next up, Garden, Pollinate, Last light), shipped in the
   extension and the app (featured-mods.js, desktop/featured.mjs); docs/SHOWCASE.md has the details. Record room's script is
   built: edit script.js, space.js or the shaders, then `node scripts/build-record-room.mjs`. Its 3D data (record-room.bin) is
   also served by the website under /mod-sets/ by its SHA-256, so old copies keep working.
 - `desktop/`: the BeeDazzle app. `companion.mjs` and the other `*.mjs`
-  are shared by every OS (local MCP on 127.0.0.1:8798, extension pairing, Codex/Claude Code runs, installed Discord/Notion
+  are shared by every OS (local MCP on 127.0.0.1:8798, extension pairing, Codex/Claude Code runs (agents.mjs), BeeDazzle AI's own loop (cloud-agent.mjs: only the job's MCP tools, only BeeDazzle's
+  server, the sign-in never leaves the companion, messages sent while it works go in through its Inbox; test/beedazzle-agent.test.mjs, test/beedazzle-working.test.mjs), the working card's
+  state (progress.mjs; extension/work.js, work-card.js and cats/ draw it here as in the panel; PLATFORMS.md, "The working card"), installed Discord/Notion
   over CDP with listener ownership checks in cdp.mjs, listeners.mjs and listeners-windows.mjs; native-host.mjs registers the Chrome
   native messaging host that lets the paired extension start the app); `*.swift` is the Mac shell, whose main window shows the same
   page as Linux and Windows: `desktop/host/mac-host.mjs` runs `Shell` between the Swift app and the companion (desktop/MAC-WINDOW.md). On Linux and

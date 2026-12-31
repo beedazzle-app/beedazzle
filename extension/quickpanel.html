@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BeeDazzle</title><link rel="stylesheet" href="quickpanel.css"><link rel="stylesheet" href="featured-panel.css"></head>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BeeDazzle</title><link rel="stylesheet" href="quickpanel.css"><link rel="stylesheet" href="featured-panel.css"><link rel="stylesheet" href="work-card.css"></head>
 <body>
 <header class="top">
   <div class="where">
@@ -42,7 +42,7 @@
     <div class="recent" id="recent" hidden><p>Recent chats</p><div id="recent-list"></div></div>
   </div>
   <div id="log" aria-live="polite"></div>
-  <div class="working" id="working" hidden><span class="pixels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><span class="shimmer" id="working-text">Working</span><span class="elapsed" id="elapsed"></span></div>
+  <section class="work" id="work" aria-label="What the AI is doing" hidden></section>
 </main>
 
 <footer class="dock">
@@ -67,9 +67,9 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="1.5" width="5" height="8.5" rx="2.5"/><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5V15"/></svg>
         <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       </button>
+      <button type="button" class="stop" id="stop" title="Stop (Esc)" hidden><i aria-hidden="true"></i>Stop</button>
       <button type="submit" class="send" id="send" title="Send" aria-label="Send">
         <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>
-        <svg class="stop" viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5"/></svg>
       </button>
     </div>
   </form>
