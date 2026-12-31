@@ -5,10 +5,10 @@
 // the panel shows what happened from the shared log in session storage.
 import Anthropic from './lib/anthropic.mjs';
 import { MODELS as CLAUDE_MODELS } from './agent.js';
-import { PROVIDERS, API_SETTING_KEYS, apiSettings, listModels, pickModel, runChat, providerErrorText, errorAction, beedazzleModels, chatFormat, usageUrl, addKeyUrl } from './providers.js';
-import { loadBalance, creditsSentence, outOfCredits } from './credits.js';
+import { PROVIDERS, API_SETTING_KEYS, MODE_SETTING_KEYS, apiSettings, creditsSaid, listModels, pickModel, runChat, providerErrorText, errorAction, beedazzleModels, usableModel, chatFormat, usageUrl, addKeyUrl, planUrl, startMode } from './providers.js';
+import { loadBalance, creditsSentence, outOfCredits, plansOn } from './credits.js';
 import { getMods, userScriptsOn, registerAll, editLog, openChat, siteOf } from './shared.js';
-import { activeTab, editable, modsFor, modSummary, execTool, deleteMod, readPage, describeTool, describeResult } from './actions.js';
+import { activeTab, editable, modsFor, modSummary, pinnedTool, deleteMod, readPage, describeTool, describeResult } from './actions.js';
 import { track, analyticsOn, setAnalytics } from './analytics.js';
 import { availableChanges } from './featured-mods.js';
 import { bindSwitch, renderFeatured } from './featured-panel.js';
@@ -17,7 +17,7 @@ const $ = (id) => document.getElementById(id);
 const J = JSON.stringify;
 
 const state = {
-  brain: 'companion',        // 'cloud' or 'local': the user's agents answer (through BeeDazzle Cloud or the local bridge); 'api': a model with the user's key
+  brain: 'api',          // providers.js startMode. 'companion': the BeeDazzle app; 'cloud' or 'local': the user's agents answer (through BeeDazzle Cloud or the local bridge); 'api': a model with the user's key
   bridge: null,          // { connected, agentListening } as reported by the background worker
   waiting: null,         // the "waiting for the agent" line in local mode
   rendered: new Map(),   // local-agent log entry id -> its element in the chat
@@ -31,6 +31,7 @@ const state = {
   outlined: new Set(),   // URLs whose outline the model has already been sent in this chat
   running: false,
   abort: null,
+  needScripts: false,    // a change's JavaScript was refused because Allow User Scripts is off
   pageErrors: [],        // errors mods threw on page loads since the last message
 };
 
@@ -74,7 +75,7 @@ function renderReply(el, text) {
 // ---------- API mode ----------
 
 const currentKey = () => (state.provider === 'beedazzle' ? state.token : state.keys[state.provider] || '');
-const currentModel = () => state.models[state.provider] || PROVIDERS[state.provider].fallbackModel;
+const currentModel = () => state.provider === 'beedazzle' ? usableModel(state.balance, state.models.beedazzle) : state.models[state.provider] || PROVIDERS[state.provider].fallbackModel;
 
 // The context sent with each user message: the page, its saved mods, and recent errors.
 async function buildUserMessage(tab, text) {
@@ -118,6 +119,10 @@ async function sendToModel(text, tab) {
   state.abort = new AbortController();
   renderComposer();
 
+  // What answers may have changed without a word (usableModel), and each format needs a conversation of its own.
+  const format = chatFormat(state.provider, currentModel());
+  if (state.format && state.format !== format) { state.messages = []; state.outlined.clear(); }
+  state.format = format;
   const mark = state.messages.length;
   const { content, outlinedUrl } = await buildUserMessage(tab, text);
   state.messages.push({ role: 'user', content });
@@ -134,6 +139,7 @@ async function sendToModel(text, tab) {
 
   const onEvent = (ev) => {
     if (ev.type === 'usage') return void (tokens += ev.tokens);
+    if (['began', 'thinking', 'writing'].includes(ev.type)) return; // for the panel's working screen
     working?.remove();
     working = null;
     if (ev.type === 'text') {
@@ -170,7 +176,11 @@ async function sendToModel(text, tab) {
       api: state.api,
       messages: state.messages,
       signal: state.abort.signal,
-      execTool: (name, input) => execTool(name, input, tab),
+      execTool: async (name, input) => {
+        const out = await pinnedTool(name, input, tab);
+        if (out.needScripts) { state.needScripts = true; renderStatus(); }
+        return out;
+      },
       onEvent,
     });
     track('request_finished', { ...run, ok: true, stopped: false, seconds: (Date.now() - started) / 1000, steps: tools.length, ...(tokens ? { tokens } : {}) });
@@ -179,8 +189,8 @@ async function sendToModel(text, tab) {
     track('request_finished', { ...run, ok: false, stopped, seconds: (Date.now() - started) / 1000, steps: tools.length, ...(tokens ? { tokens } : {}) });
     if (!stopped) track('error', { type: 'provider', message: providerErrorText(e) ?? e?.constructor?.name ?? 'API error' });
     const nothingHappened = state.messages.length === mark + 1;
-    const line = addLine(state.abort.signal.aborted ? 'notice' : 'notice error', state.abort.signal.aborted ? 'Stopped.' : apiErrorText(e));
-    if (!state.abort.signal.aborted && errorAction(e)) line.append(' ', offer(errorAction(e)));
+    const line = addLine(state.abort.signal.aborted ? 'notice' : 'notice error', state.abort.signal.aborted ? 'Stopped.' : errorAction(e) === 'add-key' ? creditsSaid(apiErrorText(e)) : apiErrorText(e));
+    if (!state.abort.signal.aborted && errorAction(e)) line.append(...offers(errorAction(e)));
     if (nothingHappened) {
       // Forget the failed message so a retry starts clean.
       state.messages.length = mark;
@@ -198,8 +208,9 @@ async function sendToModel(text, tab) {
   }
 }
 
-// What a BeeDazzle AI error offers (providers.js errorAction): the dashboard page where people add their
-// own key once the free credits are gone, or signing in again.
+// What a BeeDazzle AI error offers (providers.js errorAction): signing in again, or once the credits are gone a
+// plan (while paid plans are on) and the dashboard page where people add their own key.
+const offers = (action) => (action === 'add-key' && plansOn(state.balance) ? [' ', offer('plan'), ' · ', offer('add-key')] : [' ', offer(action)]);
 function offer(action) {
   const a = document.createElement('a');
   if (action === 'sign-in') {
@@ -207,11 +218,12 @@ function offer(action) {
     a.textContent = 'Sign in again';
     a.addEventListener('click', (e) => { e.preventDefault(); signIn(); });
   } else {
-    a.href = addKeyUrl(state.api);
+    const plan = action === 'plan';
+    a.href = plan ? planUrl(state.api) : addKeyUrl(state.api);
     a.target = '_blank';
     a.rel = 'noreferrer';
-    a.textContent = 'Add your own key';
-    a.addEventListener('click', () => track('add_own_key_clicked', { from: 'advanced settings' }));
+    a.textContent = plan ? 'See plans' : 'Add your own key';
+    a.addEventListener('click', () => track(plan ? 'see_plans_clicked' : 'add_own_key_clicked', { from: 'advanced settings' }));
   }
   return a;
 }
@@ -321,9 +333,7 @@ let emptyState;
 
 function renderComposer() {
   const s = state.bridge;
-  const blocker = !userScriptsOn()
-    ? 'Turn on Allow User Scripts first (see above)'
-    : state.brain === 'cloud' && s && !s.linked
+  const blocker = state.brain === 'cloud' && s && !s.linked
       ? 'Link this browser first (settings)'
       : state.brain === 'cloud' && s && !s.connected
         ? 'Reconnecting to BeeDazzle…'
@@ -350,7 +360,8 @@ function renderSettingsFields() {
 }
 
 function renderStatus() {
-  $('banner').hidden = userScriptsOn();
+  // CSS works without Chrome's switch, so it is asked for once a change needs it.
+  $('banner').hidden = userScriptsOn() || !(state.needScripts || state.bridge?.needScripts);
   if (state.brain === 'api' && !currentKey()) $('settings').hidden = false;
   if (state.brain === 'cloud' && state.bridge && !state.bridge.linked) $('settings').hidden = false;
   renderCloud();
@@ -456,6 +467,13 @@ function setModelHint(text, bad = false) {
   hint.classList.toggle('bad', bad);
 }
 
+// Keeps what the list shows, unless that is only Auto standing in for a choice the account can't use now.
+function keepModel() {
+  const { provider } = draft, shown = $('model').value;
+  if (provider === 'beedazzle' && draft.models.beedazzle && shown === usableModel(state.balance, draft.models.beedazzle)) return;
+  draft.models[provider] = shown;
+}
+
 function showProvider(provider) {
   const p = PROVIDERS[provider];
   draft.provider = provider;
@@ -472,7 +490,8 @@ function showProvider(provider) {
   $('key-link').textContent = p.keyUrl ? new URL(p.keyUrl).host : '';
   $('key-owner').textContent = p.name;
   const ids = modelLists[provider] ?? (provider === 'anthropic' ? CLAUDE_MODELS.map((m) => m.id) : bee ? beedazzleModels(state.balance).map((m) => m.id) : []);
-  fillModels(provider, ids, draft.models[provider] || p.fallbackModel);
+  fillModels(provider, ids, bee ? usableModel(state.balance, draft.models.beedazzle) : draft.models[provider] || p.fallbackModel);
+  $('model-fields').hidden = bee && ids.length < 2;
   setModelHint('');
   if (bee) renderCredits();
   if (provider !== 'anthropic' && draft.keys[provider] && !modelLists[provider]) checkKey();
@@ -485,7 +504,7 @@ function renderCredits() {
   if (!state.token) return setModelHint('');
   const model = $('model').value;
   setModelHint(creditsSentence(state.balance, model));
-  if (outOfCredits(state.balance, model)) $('model-hint').append(' ', offer('add-key'));
+  if (outOfCredits(state.balance, model)) $('model-hint').append(...offers('add-key'));
 }
 
 // Fetches the credits again when they are a minute old (or now, after a request) and shows them.
@@ -527,7 +546,7 @@ async function checkKey() {
 }
 
 async function loadSettings() {
-  const s = await chrome.storage.local.get([...API_SETTING_KEYS, 'brain']);
+  const s = await chrome.storage.local.get([...API_SETTING_KEYS, ...MODE_SETTING_KEYS]);
   const api = apiSettings(s);
   state.provider = api.provider;
   state.keys = api.keys;
@@ -535,7 +554,7 @@ async function loadSettings() {
   state.token = api.token;
   state.api = api.api;
   $('usage-link').href = usageUrl(api.api);
-  state.brain = ['api', 'local', 'cloud', 'companion'].includes(s.brain) ? s.brain : 'companion';
+  state.brain = startMode(s);
   draft.keys = { ...api.keys };
   draft.models = { ...api.models };
   $('brain').value = state.brain;
@@ -545,14 +564,14 @@ async function loadSettings() {
 
 async function saveSettings() {
   draft.keys[draft.provider] = $('api-key').value.trim();
-  draft.models[draft.provider] = $('model').value;
+  keepModel();
   const chose = state.provider !== draft.provider;
   const switched = chose || chatFormat(state.provider, currentModel()) !== chatFormat(draft.provider, $('model').value);
   const was = { brain: state.brain, keys: J(state.keys), models: J(state.models) }; // compared here, never sent
   state.provider = draft.provider;
   state.keys = Object.fromEntries(Object.entries(draft.keys).filter(([, k]) => k));
   state.models = { ...draft.models };
-  state.brain = ['api', 'local', 'cloud', 'companion'].includes($('brain').value) ? $('brain').value : 'companion';
+  state.brain = startMode({ brain: $('brain').value });
   await chrome.storage.local.set({ provider: state.provider, apiKeys: state.keys, models: state.models, brain: state.brain });
   if (was.brain !== state.brain) track('setting_changed', { setting: 'who answers' });
   if (chose) track('setting_changed', { setting: 'provider' });
@@ -587,7 +606,7 @@ async function init() {
   $('brain').addEventListener('change', renderSettingsFields);
   $('provider').addEventListener('change', () => {
     draft.keys[draft.provider] = $('api-key').value.trim();
-    draft.models[draft.provider] = $('model').value;
+    keepModel();
     showProvider($('provider').value);
   });
   $('api-key').addEventListener('change', () => {
@@ -595,14 +614,13 @@ async function init() {
     checkKey();
   });
   $('model').addEventListener('change', () => {
-    draft.models[draft.provider] = $('model').value;
+    keepModel();
     renderCredits();
   });
   $('sign-in').addEventListener('click', signIn);
   $('save-settings').addEventListener('click', saveSettings);
   $('link').addEventListener('click', async () => {
     $('link').disabled = true;
-    await chrome.storage.local.set({ brain: 'companion' });
     const r = await chrome.runtime.sendMessage({ type: 'beedazzle-link' }).catch((e) => ({ ok: false, error: String(e?.message || e) }));
     $('link').disabled = false;
     if (r?.ok === false) $('cloud-state').textContent = `Couldn't start linking: ${r.error}`;

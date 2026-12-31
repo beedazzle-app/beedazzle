@@ -163,7 +163,7 @@ export class InstalledApps {
     if (refused) throw new Error(refused);
     if (generic) await this.checkInstall(item.path); // before the app is asked to quit
     this.restarts.set(app, [...attempts, this.now()]);
-    this.status(app, 'connecting', item.pid ? 'Reopening the app to connect…' : 'Opening your installed app…');
+    this.status(app, 'connecting', item.pid ? 'Reopening the app to connect…' : 'Opening your installed app…', { opening: !item.pid });
     await this.drop(app);
     const port = await this.portFor(app, item);
     const result = await this.host('launch-installed', { app, expectedPID: item.pid || 0, port });
@@ -193,7 +193,8 @@ export class InstalledApps {
     if (this.platform === 'darwin' || !Number.isInteger(port)) return;
     try { await this.host('keep-launcher', { app, port }); } catch {}
   }
-  enable(app, { name } = {}) { return this.serial(async () => {
+  // closed: the button said Open, not Restart. An app that turns out to be open is then left open (e.open).
+  enable(app, { name, closed = false } = {}) { return this.serial(async () => {
     this.assert(app);
     const generic = isGenericApp(app, this.platform);
     // A generic app gets a record only once the adapter finds it installed.
@@ -203,6 +204,7 @@ export class InstalledApps {
     if (!item?.installed) throw new Error(APPS.includes(app) ? 'Install this app first, then reconnect.' : generic ? 'BeeDazzle could not find this app on this computer. Install it, then try again.' : 'This app does not expose a supported Electron or CEF frontend. Only its own native controls can be changed.');
     const refused = this.refusalOf(app, item);
     if (refused) { if (this.state.installed[app]) this.status(app, 'blocked', refused); throw new Error(refused); }
+    if (closed && item.pid) throw Object.assign(new Error('This app is open now. Click Restart to change it.'), { open: true });
     const label = generic && (displayName(item.name) || displayName(name) || this.state.installed[app]?.name);
     // No web frontend: the native engine says whether it can change this app (or why not).
     const meta = generic && this.native ? await this.host('engine-discover', { app }) : null;

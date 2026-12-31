@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { readMedia } from '../../media.mjs';
+import { RunProgress } from '../../progress.mjs';
+import { startWork } from '../../../extension/work.js';
+import { ASK, playRun, recorded } from './play.mjs';
 
 // Demo screenshots: a made-up dark chat app drawn as a PNG (rail, channel list, messages, message box),
 // so the trace has pictures to show. rail: the server column's width, which the demo change narrows.
@@ -39,6 +42,7 @@ const CLAUDE_LEVELS = [LEVEL('low', 'Low'), LEVEL('medium', 'Medium'), LEVEL('hi
 const CODEX_LEVELS = CLAUDE_LEVELS.slice(0, 4);
 const MODELS = {
   claude: [{ id: 'opus', label: 'Opus 5.5', efforts: CLAUDE_LEVELS }, { id: 'sonnet', label: 'Sonnet 5.5', efforts: CLAUDE_LEVELS }, { id: 'haiku', label: 'Haiku 5.5', efforts: [] }],
+  beedazzle: [{ id: 'claude-auto', label: 'Auto', efforts: [] }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: [] }, { id: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6', efforts: [] }, { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', efforts: [] }],
   codex: [{ id: 'gpt-example-astra', label: 'Example Astra', efforts: CODEX_LEVELS }, { id: 'gpt-example-sol', label: 'Example Sol', efforts: CODEX_LEVELS.slice(0, 3) }],
 };
 // What the demo "hears" when you dictate: the microphone really records, but nothing is sent anywhere.
@@ -69,7 +73,8 @@ export class MockShell {
   // bee: the floating bee's box at /box is for this app ('list' or 'docked': it asks which app, as on Wayland).
   // update: the version badge's state ('current', 'available', 'waiting', 'downloading', 'installing', 'failed', 'updated').
   // hub: a mod waiting in the window ('install', 'update' or 'problem'; '' for none).
-  constructor({ pairing = false, empty = false, bee = 'discord', update = 'current', hub = '' } = {}) {
+  constructor({ pairing = false, empty = false, bee = 'discord', update = 'current', hub = '', ai = '' } = {}) {
+    empty ||= !!ai;
     this.subscribers = new Set();
     this.uploads = new Map();
     this.timers = [];
@@ -77,15 +82,16 @@ export class MockShell {
     this.state = {
       os: 'Linux', companion: 'running', error: '',
       agents: [
-        { name: 'claude', label: 'Claude Code', installed: true, ready: !empty, models: MODELS.claude },
-        { name: 'codex', label: 'Codex', installed: true, ready: !empty, models: MODELS.codex },
-      ],
-      selectedAgent: 'claude', selectedModel: { claude: 'opus', codex: 'gpt-example-astra' }, selectedEffort: { claude: 'high', codex: 'high' },
+        { name: 'claude', label: 'Claude Code', installed: !empty, ready: !empty, models: MODELS.claude },
+        { name: 'codex', label: 'Codex', installed: !empty, ready: !empty, models: MODELS.codex },
+        { name: 'beedazzle', label: 'BeeDazzle AI', installed: true, ready: !!ai || !empty, models: ai === 'plan' ? MODELS.beedazzle : MODELS.beedazzle.slice(0, 1) },
+      ], ownAgent: !empty, credits: ai === 'credits' ? { text: 'Free credits used up', out: true, plans: true } : ai || !empty ? { text: ai === 'low' ? '$0.62 left' : '$1.96 left', out: false, low: ai === 'low', plans: true } : null,
+      selectedAgent: empty ? 'beedazzle' : 'claude', selectedModel: { beedazzle: 'claude-auto', claude: 'opus', codex: 'gpt-example-astra' }, selectedEffort: { beedazzle: '', claude: 'high', codex: 'high' },
       apps: [
         { id: 'discord', name: 'Discord', group: 'ready', state: 'ready', changes: empty ? 0 : 2, note: 'Connected' },
         { id: 'slack', name: 'Slack', group: 'ready', state: 'enable', changes: 0, note: 'Needs a restart' },
         { id: 'code', name: 'Visual Studio Code', group: 'ready', state: 'closed', changes: empty ? 0 : 1, note: 'Not open' },
-        { id: 'obsidian', name: 'Obsidian', group: 'ready', state: 'enable', changes: 0, note: 'Needs a restart' },
+        { id: 'obsidian', name: 'Obsidian', group: 'ready', state: 'enable', closed: true, changes: 0, note: 'Not open' },
         { id: 'spotify', name: 'Spotify', group: 'ready', state: 'enable', changes: 0, note: 'Needs a restart' },
         { id: 'web', name: 'Websites in Chrome', group: 'web', state: 'ready', changes: 0, note: 'The tab you have open' },
         ...['Files', 'Firefox', 'GIMP', 'LibreOffice Writer', 'Settings', 'Terminal', 'Text Editor', 'Thunderbird', 'VLC media player']
@@ -96,11 +102,11 @@ export class MockShell {
       pairing: pairing ? { id: 'p1', code: '4F2K-9Q' } : null,
       browserConnected: !empty,
       connections: empty ? [] : [{ id: 'k1', name: 'Claude Code in my terminal' }], connectionExport: null, externalActivity: '',
-      autostart: true, version: '0.21.1',
-      account: { signedIn: !empty, linking: null, message: '' }, focus: null,
+      autostart: true, version: '0.22.0',
+      account: { signedIn: !!ai || !empty, linking: null, message: '' }, focus: null,
       sideBee: true, show: null, analytics: { on: true, sends: true },
-      update: { version: '0.21.1', status: update === 'updated' ? 'current' : update, latest: update === 'current' || update === 'updated' ? null : '0.17.1', progress: 42, auto: true, installable: true, checkedAt: now,
-        error: update === 'failed' ? 'Couldn’t update: the download’s checksum is wrong. Nothing was changed.' : '', updated: update === 'updated' ? '0.21.1' : null },
+      update: { version: '0.22.0', status: update === 'updated' ? 'current' : update, latest: update === 'current' || update === 'updated' ? null : '0.17.1', progress: 42, auto: true, installable: true, checkedAt: now,
+        error: update === 'failed' ? 'Couldn’t update: the download’s checksum is wrong. Nothing was changed.' : '', updated: update === 'updated' ? '0.22.0' : null },
       bee: { on: true, available: true, mode: bee === 'docked' ? 'ask' : 'float', app: ['docked', 'list'].includes(bee) ? null : bee, open: true, opened: 1, ...(['docked', 'list'].includes(bee) ? { running: ['discord', 'slack', 'code'] } : {}) },
     };
     this.dictations = new Map();
@@ -108,7 +114,10 @@ export class MockShell {
     // the messages of each app's newest chat and of the ones it has open.
     const chat = (id, ago, messages) => ({ id, at: now - ago - 60e3, updated: now - ago, messages: messages.map(([role, text, extra], i) => ({ id: `${id}-${i}`, role, ...(role === 'change' ? { title: text } : { text }), at: now - ago, ...extra })) });
     const asked = (id, ago, request, answer, change) => chat(id, ago, [['you', request], ['bee', answer], ...(change ? [['change', change, { detail: '' }]] : [])]);
-    this.chats = empty ? {} : {
+    // ai: a new person on BeeDazzle AI, whose request it refused ('credits', 'today', 'signed-out'; 'plan' and 'free' refuse nothing).
+    const refused = { credits: ['Your free credits are used up.', 'add-key'], today: ['BeeDazzle AI has reached today’s limit. Try again tomorrow, or add your own key on your dashboard’s Usage page.', 'own-key'], 'signed-out': ['BeeDazzle didn’t accept your sign-in. Sign in again.', 'sign-in'] }[ai];
+    if (ai === 'signed-out') { this.state.account.signedIn = false; this.state.credits = null; this.state.agents.at(-1).ready = false; }
+    this.chats = refused ? { discord: [chat('r1', 60e3, [['you', 'Hide the member list'], ['error', refused[0], { action: refused[1] }]])] } : empty ? {} : {
       discord: [
         chat('d-reading', 1790e3, [
           ['you', 'Hide the member list and make messages easier to read'],
@@ -153,7 +162,7 @@ export class MockShell {
     } } };
     // An earlier request with its trace, screenshots and what it would have cost on the API.
     const first = this.chats.discord?.[0];
-    if (first) first.messages.splice(1, 0, { id: 'd-reading-work', role: 'work', at: first.updated - 30e3, seconds: 48, usage: { tokens: 38400, usd: 0.42 },
+    if (first && !refused) first.messages.splice(1, 0, { id: 'd-reading-work', role: 'work', at: first.updated - 30e3, seconds: 48, usage: { tokens: 38400, usd: 0.42 },
       handoff: { agent: 'Claude Code', model: 'Opus 5.5', effort: 'High' }, steps: [
         { what: 'Took a screenshot of Discord', tool: 'screenshot_app', ok: true, ms: 1300, at: first.updated - 60e3, shots: [this.shots.before] },
         { what: 'Looked for things on Discord’s screen', tool: 'query_page', detail: '[class*="members"], aside[aria-label="Members"]', input: '{\n  "limit": 5\n}', ok: true, ms: 610, at: first.updated - 58e3, result: '1 match\naside[aria-label="Members"]  240 × 812' },
@@ -161,7 +170,46 @@ export class MockShell {
         { what: 'Took a screenshot of Discord', tool: 'screenshot_app', ok: true, ms: 1100, at: first.updated - 46e3, shots: [this.shots.after] },
         { note: 'say', what: 'Checked the whole window: the channel list, the header, the message box and the user bar all look right, and the profile panel opens normally.', ok: true, ms: 0, at: first.updated - 40e3 },
       ] });
-    this.spend = { today: { usd: 0.84, tokens: 76800 }, total: { usd: 23.61, tokens: 2140000 } };
+    this.spend = empty ? { today: { usd: 0, tokens: 0 }, total: { usd: 0, tokens: 0 } } : { today: { usd: 0.84, tokens: 76800 }, total: { usd: 23.61, tokens: 2140000 } };
+  }
+  // One state of the working card, or a whole recorded request (preview.mjs --work, --play), in a chat of its own.
+  show({ work, play, app = work ? 'discord' : 'web', agent = 'beedazzle', name = 'Pink and girly theme', since = 14, steps = 3, message = '' }) {
+    this.state.selectedAgent = agent;
+    const chat = this.newChat(app); this.state.show = { app, chat: chat.id, nonce: randomUUID(), at: Date.now() }; this.focusChat.set(app, chat.id);
+    if (play) {
+      this.playing = play;
+      setTimeout(() => this.command({ type: 'ask', app, chat: chat.id, text: ASK }), 700);
+      if (play.say) setTimeout(() => this.command({ type: 'ask', app, chat: chat.id, text: play.say }), 8700);
+      return;
+    }
+    const [phase, part = 'css'] = work.split(':'), now = Date.now(), label = this.state.agents.find(a => a.name === agent).label, writes = ['making', 'looking', 'writing', 'done'].includes(phase);
+    const cells = ['#ffc0cb', '#ff69b4', '#fff0f8', '#c71585', '#ffd739', '#ffb6c1', '#ff8fc7', '#7a1f4f', '#ffe4f1', '#e75480', '#ff69b4'];
+    this.push(app, chat.id, { role: 'you', text: ASK });
+    if (phase === 'needs-you') return void this.push(app, chat.id, { role: 'error', text: 'Your free credits are used up.', action: 'add-key' });
+    const done = [['Looked at Discord', 'get_page'], ['Looked for things on Discord’s screen', 'query_page'], ['Tried a change in Discord', 'run_js']].slice(0, steps).map(([what, tool], i) => ({ what, tool, ok: true, ms: 300 + i * 500, at: now }));
+    this.state.runs = [{ id: 'still', app, chat: chat.id, since: now - since * 1000, text: 'Working', handoff: { agent: label }, steps: done, work: { ...startWork(now - since * 1000, phase === 'message' ? 'thinking' : phase), part, thought: 1500, said: 0, saves: 0,
+      name: writes || phase === 'making' ? name : '', title: phase === 'thinking' ? 'Drafting the heart-pattern tile for the page background' : '', ...(writes ? { cells, count: cells.length } : {}),
+      ...(phase === 'writing' ? { answer: 'Discord is pink now, with little hearts', answerAt: now } : {}) } }];
+    // What plays once follows when the window is there.
+    const next = { message: () => { this.state.runs[0].work = { ...this.state.runs[0].work, said: 1 }; this.push(app, chat.id, { role: 'you', text: message || 'Blue instead' }); }, stopped: () => this.command({ type: 'cancel' }), done: () => { this.state.runs = []; this.push(app, chat.id, { role: 'bee', text: 'Discord is pink now, with little hearts behind the messages.' }); } }[phase];
+    if (['message', 'stopped', 'done'].includes(phase)) this.state.runs[0].work.phase = 'thinking';
+    this.publish(); if (next) setTimeout(next, 1500);
+  }
+  // The recorded request (play.mjs), through the real loop.
+  play(app, chat, text) {
+    const handoff = { agent: 'BeeDazzle AI' }, id = `run-${randomUUID()}`; let since = Date.now();
+    const shown = p => ({ id, app: app.id, chat: chat.id, since, handoff, text: 'Working', steps: p.steps(), work: p.work });
+    const run = this.run = playRun({ text, page: app.id === 'web', app: app.name, fetch: recorded(this.playing),
+      onWork: p => this.worked(id, p.work), onSteps: p => { if (this.run === run) this.change({ runs: [shown(p)] }); },
+      onAnswer: (reply, steps) => { this.push(app.id, chat.id, { role: 'work', seconds: Math.round((Date.now() - since) / 1000), handoff, steps }, { role: 'bee', text: reply }); since = Date.now(); } });
+    this.change({ runs: [shown(run.progress)] });
+    const end = (steps, ...items) => { if (this.run !== run) return; this.run = null; this.state.runs = []; this.push(app.id, chat.id, ...(steps.length ? [{ role: 'work', seconds: Math.round((Date.now() - since) / 1000), handoff, steps }] : []), ...items); };
+    run.done.then(({ reply, steps }) => end(steps, { role: 'bee', text: reply }), e => end(run.progress.steps(), e.message === 'Request cancelled.' ? { role: 'note', text: 'Stopped.' } : { role: 'error', text: e.message }));
+  }
+  worked(id, work) {
+    const run = this.state.runs.find(r => r.id === id); if (!run) return;
+    run.work = work;
+    for (const write of this.subscribers) write(JSON.stringify({ type: 'work', id, work }) + '\n');
   }
   media(name) { return readMedia(this.mediaDir, name); }
   chatsOf(app) { return this.chats[app] || []; }
@@ -275,7 +323,8 @@ export class MockShell {
           body = { ...body, app: hit.id, chat: fresh.id };
         }
         const app = this.app(body.app);
-        if (s.runs.some(r => r.app === app.id)) throw Object.assign(new Error('This one is still working. Stop it or wait for it to finish.'), { expected: true });
+        const busy = s.runs.find(r => r.app === app.id && r.chat === body.chat);
+        if (!busy && s.runs.some(r => r.app === app.id)) throw Object.assign(new Error('This one is still working. Stop it or wait for it to finish.'), { expected: true });
         const text = String(body.text || '').trim();
         if (!text) throw Object.assign(new Error('Write what should change.'), { expected: true });
         // Pictures you send show in the chat; other files by name.
@@ -284,11 +333,15 @@ export class MockShell {
         const chat = body.chat ? this.chatIn(app.id, body.chat) : this.chatFor(app.id);
         if (!chat) throw Object.assign(new Error('This chat was deleted. Start a new one.'), { expected: true });
         this.focusChat.set(app.id, chat.id);
-        this.push(app.id, chat.id, { role: 'you', text, files });
+        const { id: sent } = this.push(app.id, chat.id, { role: 'you', text, files }).messages.at(-1);
+        if (this.run && this.run.say(text, sent)) return { app: app.id, chat: chat.id };
+        if (this.playing) { this.play(app, chat, text); return { app: app.id, chat: chat.id }; }
+        // Sent while it works: the demo starts over with it, as Claude Code and Codex do.
+        if (busy) { for (const t of this.timers) clearTimeout(t); this.timers = []; busy.work = { ...busy.work, said: busy.work.said + 1 }; this.publish(); }
         const agent = s.agents.find(a => a.name === s.selectedAgent);
         // A believable trace: the window shows these as the agent's steps, then keeps them above the reply.
         const model = agent.models.find(m => m.id === (s.selectedModel[agent.name] || '')), level = model?.efforts.find(l => l.id === s.selectedEffort[agent.name]);
-        const handoff = { agent: agent.label, ...(model?.id ? { model: model.label } : {}), ...(level ? { effort: level.label } : {}), ...(files.length ? { files: files.length } : {}) };
+        const handoff = { agent: agent.label, ...(model?.id && agent.name !== 'beedazzle' ? { model: model.label } : {}), ...(level ? { effort: level.label } : {}), ...(files.length ? { files: files.length } : {}) };
         // A believable run: steps (running, then done with a result), the agent's notes, and pauses to think.
         const saved = `“${text.length > 40 ? text.slice(0, 38) + '…' : text}”`;
         const script = [
@@ -305,16 +358,18 @@ export class MockShell {
           { note: 'say', what: `Checked the whole window: the server list, the channel list, the header, the message box and the user bar. Nothing is left in the old look.`, gap: 800 },
         ];
         // Tokens so far, and their API price for a model with one (Claude Code reports its own).
-        let tokens = 0; const used = () => ({ tokens, ...(agent.name === 'claude' ? { usd: tokens * 11e-6 } : {}) });
-        const started = Date.now(), done = [], run = patch => ({ runs: [{ id: `run-${started}`, app: app.id, chat: chat.id, since: started, handoff, ...(tokens ? { usage: used() } : {}), ...patch }] });
+        let tokens = 0; const used = () => ({ tokens, ...(agent.name === 'claude' ? { usd: tokens * 11e-6 } : agent.name === 'beedazzle' ? { usd: tokens * 3e-7, credits: true } : {}) });
+        const started = Date.now(), done = [], progress = new RunProgress({ target: {}, app: app.name, working: () => this.worked(`run-${started}`, progress.work) });
+        if (busy) progress.work = { ...progress.work, started: busy.work.started };
+        const run = patch => ({ runs: [{ id: `run-${started}`, app: app.id, chat: chat.id, since: started, handoff, work: progress.work, ...(tokens ? { usage: used() } : {}), ...patch }] });
         this.change(run({ text: `Starting ${agent.label}`, steps: [] }));
         let t = 900;
         for (const { now, gap, ...step } of script) {
           if (step.note) { this.later(t, () => { done.push({ ...step, ok: true, ms: 0, at: Date.now() }); this.change(run({ text: 'Waiting for the agent’s next step', steps: [...done] })); }); t += gap; continue; }
           let at;
-          this.later(t, () => { at = Date.now(); this.change(run({ text: 'Working', steps: [...done, { what: now, tool: step.tool, detail: step.detail, input: step.input, ok: null, ms: 0, at }] })); });
+          this.later(t, () => { at = Date.now(); progress.event({ type: 'tool', name: step.tool, input: step.input ? JSON.parse(step.input) : {} }); this.change(run({ text: 'Working', steps: [...done, { what: now, tool: step.tool, detail: step.detail, input: step.input, ok: null, ms: 0, at }] })); });
           this.later(t, () => { tokens += 4200 + done.length * 1900; });
-          this.later(t + step.ms, () => { done.push({ ok: true, ...step, at }); this.change(run({ text: 'Waiting for the agent’s next step', steps: [...done] })); });
+          this.later(t + step.ms, () => { progress.event({ type: 'tool_result', name: step.tool, isError: step.ok === false }); done.push({ ok: true, ...step, at }); this.change(run({ text: 'Waiting for the agent’s next step', steps: [...done] })); });
           t += step.ms + 1200;
         }
         this.later(t + 600, () => {
@@ -337,9 +392,10 @@ export class MockShell {
         this.chats[body.app] = this.chatsOf(body.app).filter(c => c.id !== body.chat); this.viewing.delete(body.chat); this.publish(); return;
       }
       case 'cancel': {
+        if (this.run) return void this.run.stop();
         for (const t of this.timers) clearTimeout(t); this.timers = [];
         const run = s.runs[0]; this.change({ runs: [] });
-        if (run) this.push(run.app, run.chat, { role: 'note', text: 'Stopped. Nothing was changed.' });
+        if (run) this.push(run.app, run.chat, { role: 'note', text: 'Stopped.' });
         return;
       }
       case 'undo': {
@@ -375,6 +431,8 @@ export class MockShell {
       case 'approve-pair': case 'deny-pair': this.change({ pairing: null, browserConnected: body.type === 'approve-pair' || s.browserConnected }); return;
       case 'autostart': this.change({ autostart: !!body.on }); return;
       case 'analytics': this.change({ analytics: { ...s.analytics, on: body.on === true } }); return;
+      case 'cloud-model': this.change({ selectedModel: { ...s.selectedModel, beedazzle: body.model } }); return;
+      case 'open-add-key': case 'open-plans': return;
       case 'create-connection': this.change({ connections: [...s.connections, { id: randomUUID(), name: String(body.name || 'My agent') }], connectionExport: { config: '{ "mcpServers": { "beedazzle": { "command": "…" } } }', url: 'http://127.0.0.1:8798/agent/mcp', token: 'demo-token', setup: 'demo setup' } }); return;
       case 'export-connection': this.change({ connectionExport: { config: '{}', url: 'http://127.0.0.1:8798/agent/mcp', token: 'demo-token', setup: 'demo setup' } }); return;
       case 'revoke-connection': this.change({ connections: s.connections.filter(c => c.id !== body.id) }); return;
@@ -382,11 +440,11 @@ export class MockShell {
       case 'dismiss-error': this.change({ error: '' }); return;
       case 'account-link':
         this.change({ account: { ...s.account, linking: { code: 'HXQM-4827' } } });
-        this.later(3500, () => { if (this.state.account.linking) this.change({ account: { signedIn: true, linking: null, message: '' }, hub: { ...this.state.hub, signedIn: true } }); });
+        this.later(3500, () => { if (this.state.account.linking) this.change({ agents: this.state.agents.map(a => a.name === 'beedazzle' ? { ...a, ready: true } : a), credits: this.state.credits || { text: '$2 left', out: false }, account: { signedIn: true, linking: null, message: '' }, hub: { ...this.state.hub, signedIn: true } }); });
         return;
       case 'account-cancel': this.change({ account: { ...s.account, linking: null } }); return;
       case 'account-open': return;
-      case 'account-signout': this.change({ account: { signedIn: false, linking: null, message: '' }, hub: { ...s.hub, signedIn: false } }); return;
+      case 'account-signout': this.change({ agents: s.agents.map(a => a.name === 'beedazzle' ? { ...a, ready: false } : a), credits: null, account: { signedIn: false, linking: null, message: '' }, hub: { ...s.hub, signedIn: false } }); return;
       case 'dictation-start': {
         if (!s.account.signedIn) throw Object.assign(new Error('Sign in to BeeDazzle to dictate.'), { expected: true });
         for (const [old, d] of this.dictations) { clearInterval(d.timer); for (const w of d.listeners) w(null); this.dictations.delete(old); }

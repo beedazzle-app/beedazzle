@@ -12,6 +12,13 @@ import { forTab, gardenUpdate, isPackaged, packagedChange, sameChange, sameSite 
 const J = JSON.stringify;
 // Usage analytics: which kind of change on which site (its domain), never its code.
 const changed = (event, mod, props = {}) => track(event, { domain: mod?.matches?.[0], ...props });
+// The first change anyone saves here is counted once. (`mods`: with it in; someone who had changes before isn't new.)
+async function firstSaved(mod, mods) {
+  const { firstChange, modHistory = [] } = await chrome.storage.local.get(['firstChange', 'modHistory']);
+  if (firstChange) return;
+  await chrome.storage.local.set({ firstChange: Date.now() });
+  if (Object.keys(mods).length === 1 && modHistory.length <= 1) changed('first_change_saved', mod, { kind: kindOf(mod) });
+}
 const kindOf = (mod) => [mod.css?.trim() && 'css', mod.js?.trim() && 'js'].filter(Boolean).join('+');
 export const OUTLINE_CHARS = 40000;
 
@@ -102,36 +109,94 @@ export async function takeOff(mod) {
   }
 }
 
+// What a save of an existing change leaves out stays as it was; only "" takes code away, and what the code asked of AI with it.
+// `kept`: the code that was left out and is still there.
+const CODE = { css: 'CSS', js: 'JavaScript' };
+function fillIn(input, old) {
+  if (!old) return { input, kept: [] };
+  const gone = typeof input.js === 'string' && !input.js.trim() && input.ai == null;
+  return {
+    input: { ...input, css: input.css ?? old.css, js: input.js ?? old.js, ...(gone ? { ai: [] } : {}) },
+    kept: Object.keys(CODE).filter((k) => input[k] == null && old[k]?.trim()),
+  };
+}
+const keptNote = (kept) => (kept.length ? { kept: `Kept its ${kept.map((k) => CODE[k]).join(' and ')}, which you left out. Send ${kept.map((k) => `${k}: ""`).join(' or ')} to remove it.` } : {});
+
 export async function saveMod(input, tab, options) {
   return navigator.locks.request('beedazzle-mod-edit', () => saveModLocked(input, tab, null, options));
 }
 
 // ---------- requests answered by a cloud model with the page in its prompt (background.js, API mode) ----------
 // Such a request works on the site the person asked about and nothing else: the tab must still be there, only that page's changes can be edited or
-// deleted, and a change that runs code on other sites too is saved switched off, for the person to turn on.
+// deleted, and a change that runs code, or loads something, on other sites too is saved switched off, for the person to turn on.
 
-// `*.example.com` and `www.example.com` count as the site of www.example.com; mail.example.com doesn't.
-function onlySite(matches, url) {
-  const { protocol, hostname, host } = new URL(url), base = hostname.replace(/^www\./, '');
-  return matches.every((p) => {
-    if (protocol === 'file:') return p === url.split(/[?#]/)[0];
-    const m = /^(\*|https?):\/\/([^/]*)\//.exec(String(p).trim());
-    const at = m?.[2].replace(/^\*\./, '');
-    return !!m && (at === hostname || at === host || at === base || at.endsWith(`.${base}`));
-  });
+// Those patterns, for the host in the tab alone; null when one is for another site. A wide one (`*.wikipedia.org` on
+// en.wikipedia.org) becomes the host's own, and other hosts under it (m.example.com on www.example.com) are left out.
+// Only the exact host counts: nothing here can tell example.com, one site, from github.io, a different one per name.
+function hereOnly(matches, url) {
+  const { protocol, hostname, port } = new URL(url), base = hostname.replace(/^www\./, '');
+  if (protocol === 'file:') return matches.every((p) => p === url.split(/[?#]/)[0] && !p.includes('*')) ? matches : null;
+  const kept = new Set();
+  for (const p of matches) {
+    const m = /^(\*|https?):\/\/(\*\.)?(\[[^\]]*\]|[^/*:]+)(:\d+)?(\/.*)$/i.exec(String(p).trim());
+    if (!m) return null;
+    const [, scheme, wide, name, at = '', path] = m, host = name.toLowerCase();
+    if (host === hostname || (wide && hostname.endsWith(`.${host}`))) {
+      if (at && at !== `:${port}`) return null;
+      // A page that came over http, which others on the network can write, gets nothing for https.
+      kept.add(`${wide || protocol === 'http:' ? protocol.slice(0, -1) : scheme.toLowerCase()}://${hostname}${at}${path}`);
+    } else if (host !== base && !host.endsWith(`.${base}`)) return null;
+  }
+  return kept.size ? [...kept] : null;
 }
-// CSS that can call another server (a picture or a sheet from an address), however it is spelled.
-const callsOut = (css) => /@import|(?:url|src|image-set)\(\s*["']?\s*(?!data:|#)/i.test(String(css ?? '').replace(/\\([0-9a-f]{1,6})\s?/gi, (_, h) => (parseInt(h, 16) <= 0x10ffff ? String.fromCodePoint(parseInt(h, 16)) : '')));
+// CSS that can call another server (a picture or a sheet from an address), however it is spelled. A picture written into
+// the CSS itself (data:) or one in the page (#) doesn't; image-set can list several, so it always counts.
+const spelledOut = (css) => String(css ?? '').replace(/\\(?:([0-9a-f]{1,6})(?:\r\n|\s)?|([^]))/gi, (_, hex, char) => {
+  const code = parseInt(hex, 16), c = char ?? (code <= 0x10ffff ? String.fromCodePoint(code) : '');
+  return /^[\w-]$/.test(c) ? c : '\\';
+});
+const callsOut = (css) => /@import|image-set\(|(?:url|src)\((?![ \t\r\n\f]*["']?[ \t]*(?:data:|#))/i.test(spelledOut(css));
+
+// What such a request may do here: { refused } or { tab, args, off }, with a change's `matches` cut to what it may have;
+// `off`: it is only saved switched off.
+async function pinned(name, input, target) {
+  const refused = (content) => ({ refused: { content, isError: true } });
+  const tab = await chrome.tabs.get(target.id).catch(() => null);
+  if (!editable(tab) || new URL(tab.url).origin !== new URL(target.url).origin) return refused('The tab has gone to another site since the request. Tell the user, and stop.');
+  const { tab_id, ...sent } = input;
+  const old = sent.id != null && ['save_mod', 'delete_mod'].includes(name) ? (await modsFor(tab)).find((m) => m.id === sent.id) : null;
+  if (old === undefined) return refused(`No change on this page has id "${sent.id}".`);
+  if (name !== 'save_mod') return { tab, args: sent, off: false };
+  // The whole change is checked, with the code it keeps.
+  const { input: args, kept: stays } = fillIn(sent, old);
+  // A look that loads nothing goes wherever it was asked for. Code, or CSS that loads something, is for this host.
+  const kept = Array.isArray(args.matches) && (args.js?.trim() || callsOut(args.css)) ? hereOnly(args.matches, tab.url) : args.matches;
+  if (kept) args.matches = kept;
+  return { tab, args, off: !kept, stays };
+}
 
 export async function pinnedTool(name, input, target) {
-  const tab = await chrome.tabs.get(target.id).catch(() => null);
-  if (!editable(tab) || new URL(tab.url).origin !== new URL(target.url).origin) return { content: 'The tab has gone to another site since the request. Tell the user, and stop.', isError: true };
-  const { tab_id, ...args } = input;
-  if (args.id != null && ['save_mod', 'delete_mod'].includes(name) && !(await modsFor(tab)).some((m) => m.id === args.id)) return { content: `No change on this page has id "${args.id}".`, isError: true };
+  const { refused, tab, args, off, stays } = await pinned(name, input, target);
+  if (refused) return refused;
   if (name !== 'save_mod') return execTool(name, args, tab);
-  const reach = Array.isArray(args.matches) && !onlySite(args.matches, tab.url) && (args.js?.trim() || callsOut(args.css));
-  return saveMod(args, tab, { off: !!reach });
+  const saved = await saveMod(args, tab, { off, stays });
+  if (saved.isError || String(args.matches) === String(input.matches)) return saved;
+  return { ...saved, content: J({ ...JSON.parse(saved.content), savedFor: args.matches }) };
 }
+
+// Whether a change that is still being written may show on its page already (preview.js): where it could be saved,
+// switched on, and would apply.
+export async function mayPreview(input, target) {
+  if (!Array.isArray(input.matches) || !input.matches.length) return false;
+  const { refused, tab, args, off } = await pinned('save_mod', input, target);
+  return !refused && !off && appliesTo(args, tab);
+}
+// The rules of it that may: nothing that calls another server, and no at-rule but these, inside another one either.
+const SHOWN = new Set(['media', 'supports', 'container', 'layer', 'keyframes']);
+export const previewRules = (blocks) => {
+  const rules = blocks.filter((b) => !callsOut(b) && [...spelledOut(b).matchAll(/@([\w-]*)/g)].every(([, at]) => SHOWN.has(at.toLowerCase())));
+  return callsOut(rules.join('\n')) ? [] : rules;
+};
 
 // Invoked only by the two extension panels. The key selects packaged assets,
 // never caller-supplied paths, match patterns, or code. Loading may take long
@@ -159,10 +224,13 @@ async function remember(before, after) {
   const { modHistory = [] } = await chrome.storage.local.get('modHistory');
   await chrome.storage.local.set({ modHistory: [...modHistory, { before, after }].slice(-30) });
 }
-async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
+// `stays`: the code pinned() filled in already, for the answer.
+async function saveModLocked(sent, tab, addedKey, { off = false, stays = [] } = {}) {
   const mods = await getMods();
-  const existing = input.id ? mods[input.id] : null;
-  if (input.id && !existing) return { content: `No saved mod has id "${input.id}". Leave out id to create a new mod.`, isError: true };
+  const existing = sent.id ? mods[sent.id] : null;
+  if (sent.id && !existing) return { content: `No saved mod has id "${sent.id}". Leave out id to create a new mod.`, isError: true };
+  const { input, kept } = fillIn(sent, existing);
+  const note = keptNote([...stays, ...kept]);
   if (!input.name?.trim() || !Array.isArray(input.matches) || !input.matches.length) return { content: 'A name and at least one site match are required.', isError: true };
   // The desktop's existing save_mod command sends the first-party source
   // without a key. Keep the same provenance and avoid double installation.
@@ -181,7 +249,7 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
     if (Object.values(mods).some((m) => sameSite(m, input) && m.name === input.name))
       return { isError: true, content: 'A different change already has this name. Rename or remove that copy first.' };
   }
-  if (input.js?.trim() && !userScriptsOn()) return { content: 'Turn on Allow User Scripts in Chrome → Extensions → BeeDazzle → Details to save JavaScript. CSS works without it.', isError: true };
+  if (input.js?.trim() && !userScriptsOn()) return { content: 'Turn on Allow User Scripts in Chrome → Extensions → BeeDazzle → Details to save JavaScript. CSS works without it.', isError: true, needScripts: true };
   // Left out on a revision: the change keeps its AI instructions. An empty list takes them away.
   const { ai, error: aiError } = cleanAi(input.ai === undefined || input.ai === null ? existing?.ai : input.ai);
   if (aiError) return { content: aiError, isError: true };
@@ -218,7 +286,8 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
     if (existing && existing.enabled !== false) await takeOff(existing);
     await remember(existing, mod);
     changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
-    return { content: J({ id: mod.id, saved: true, on: false, ranOnCurrentTab: false, note: 'Saved, switched off: it runs code on other sites than this one, so the user turns it on. Tell them to check it and press its switch in the BeeDazzle panel, or save it for this site only.' }) };
+    await firstSaved(mod, mods);
+    return { content: J({ id: mod.id, saved: true, on: false, ranOnCurrentTab: false, ...note, note: 'Saved, switched off: it runs code on other sites than this one, so the user turns it on. Tell them to check it and press its switch in the BeeDazzle panel, or save it for this site only.' }) };
   }
   if (addedKey && (!here || !isCurrentSite(await activeTab(), tab, addedKey)))
     return { isError: true, content: 'The selected tab changed. Open the site menu and try again.' };
@@ -233,7 +302,8 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
   if (!here) {
     await remember(existing, mod);
     changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
-    return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: false, note: 'The tab does not match these patterns, so nothing changed on it yet.' }) };
+    await firstSaved(mod, mods);
+    return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: false, ...note, note: 'The tab does not match these patterns, so nothing changed on it yet.' }) };
   }
   const errors = await applyNow(mod, tab);
   if (errors.length) {
@@ -244,7 +314,8 @@ async function saveModLocked(input, tab, addedKey, { off = false } = {}) {
   }
   await remember(existing, mod);
   changed('mod_saved', mod, { kind: kindOf(mod), new: !existing });
-  return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: true, errors: [], ...(await aiNote(mod)) }) };
+  await firstSaved(mod, mods);
+  return { content: J({ id: mod.id, saved: true, ranOnCurrentTab: true, errors: [], ...note, ...(await aiNote(mod)) }) };
 }
 
 // What the agent should know about a change that uses AI: until the person allows it, askAI answers null.

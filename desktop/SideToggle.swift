@@ -602,7 +602,7 @@ struct SideComposer: View {
             }
             RequestComposer(text: draft, files: files, onPickerChanged: controller.filePickerChanged).disabled(controller.submitting)
             Picker("Agent", selection: $controller.agent) {
-                ForEach(model.agents) { a in Text("\(a.name == "codex" ? "Codex" : "Claude Code")\(a.ready ? "" : " · sign in")").tag("builtin:" + a.name) }
+                ForEach(model.agents) { a in Text("\(a.name == "codex" ? "Codex" : a.name == "beedazzle" ? "BeeDazzle AI" : "Claude Code")\(a.ready ? "" : " · sign in")").tag("builtin:" + a.name) }
                 ForEach(model.connections) { a in Text(a.name + " · connected").tag("external:" + a.id) }
             }.font(.caption)
             Text(controller.agent.hasPrefix("external:") ? "Connected agent · your agent controls its session" : "Local subscription · runs until finished or stopped").font(.system(size: 10)).foregroundStyle(.secondary)

@@ -16,16 +16,20 @@
          no app paired and not signed in
        cloud: BeeDazzle AI answers; the app is paired, so the model picker offers both
        cloud-new / cloud-only: the same before the first request / with no app paired
+       work-<phase>: each moment of the working screen (work.js PHASES, and long, title, steps, name, answer, app, needs-you)
+       play: a whole request at real speed through the real code (play.js says what else it takes)
      sessionStorage `bd-harness` (JSON { local, session }) overrides the stored data. -->
 <base href="../../extension/">
 <link rel="stylesheet" href="quickpanel.css">
+<link rel="stylesheet" href="work-card.css">
 </head>
 <body>
 <script type="module">
-  const ev = () => ({ addListener() {}, removeListener() {} });
+  const ev = () => { const fns = []; return { addListener: (f) => fns.push(f), removeListener() {}, fns }; };
   const state = new URLSearchParams(location.search).get('state') || 'connected';
+  const phase = state.startsWith('work-') ? state.slice(5) : '', playing = state === 'play';
   const now = Date.now();
-  const tab = { id: 1, windowId: 1, active: true, url: state === 'empty' ? 'https://shop.example.com/' : 'https://news.example.com/2026/11/river-park', title: 'City opens a new park along the river' };
+  const tab = { id: 1, windowId: 1, active: true, url: playing ? 'https://en.wikipedia.org/wiki/Honey_bee' : state === 'empty' ? 'https://shop.example.com/' : 'https://news.example.com/2026/11/river-park', title: 'City opens a new park along the river' };
   const mods = {
     a: { id: 'a', name: 'Hide the trending sidebar', matches: ['https://news.example.com/*'], css: 'aside{display:none!important}', js: '', enabled: true, createdAt: 1 },
   };
@@ -45,8 +49,21 @@
   const agents = [{ name: 'claude', label: 'Claude Code', installed: true, ready: true, models: [{ id: '', label: 'Opus 5.5', efforts }, { id: 'sonnet', label: 'Sonnet 5.5', efforts }, { id: 'haiku', label: 'Haiku 5.5', efforts: [] }], model: '', effort: 'high' }, { name: 'codex', label: 'Codex', installed: true, ready: true, models: [{ id: '', label: 'GPT-6.3 Codex', efforts }], model: '', effort: 'high' }];
   const connected = { mode: 'companion', linked: true, connected: true, agentListening: true, agent: 'claude', agents, runs: [] };
   const models = [['claude-auto', 'Auto', 'anthropic'], ['claude-opus-5-5', 'Claude Opus 5.5', 'anthropic'], ['claude-sonnet-5-6', 'Claude Sonnet 5.6', 'anthropic'], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'anthropic'], ['claude-haiku-5-5', 'Claude Haiku 5.5', 'anthropic'], ['gpt-6.3-astra', 'GPT-6.3 Astra', 'openai'], ['gpt-6.2-sol', 'GPT-6.2 Sol', 'openai']].map(([id, label, provider]) => ({ id, label, provider, via: 'credits', ...(id === 'claude-auto' ? { auto: true } : {}) }));
-  const balance = { available: true, credits: state === 'cloud-new' ? { granted: false, grant_usd: 10, left_usd: 0, spots_left: 60 } : { granted: true, grant_usd: 10, left_usd: 7.42, spots_left: 60 }, models };
+  const balance = { available: true, credits: state === 'cloud-new' ? { granted: false, grant_usd: 2, left_usd: 0, spots_left: 1000000 } : { granted: true, grant_usd: 10, left_usd: 7.42, spots_left: 60 }, models };
   const cloud = { mode: 'api', linked: false, connected: true, agentListening: true, provider: 'BeeDazzle', runs: [] };
+  // One moment of a request, as the background keeps it.
+  const { startWork, workAfter, PHASES } = await import(new URL('work.js', document.baseURI).href);
+  const RULES = ['#ffc0cb', '#ff69b4', '#ffd6ea', '#ffd739', '#ffe4ee', '#c2185b', '#fff0f8', '#d6337f', '#ffd739', '#f5a3cf', '#6b2150'];
+  const moment = () => {
+    const long = { long: 13e3, title: 9e3 }[phase] ?? 6e3;
+    let w = startWork(now - long, 'thinking');
+    const go = (...evs) => { for (const e of evs) w = workAfter(w, e, now); };
+    if (['reading', 'searching', 'looking', 'trying', 'long'].includes(phase)) go({ type: 'tool', name: { reading: 'get_page', searching: 'query_page', looking: 'screenshot' }[phase] ?? 'run_js', input: {} });
+    if (['title', 'making', 'js', 'name', 'done'].includes(phase)) go({ type: 'thinking', title: 'Writing pink colors for the Wikipedia page’s links and headings.', tokens: 1700 });
+    if (['making', 'js', 'name', 'done', 'steps'].includes(phase)) go({ type: 'writing', name: 'save_mod', input: { name: phase === 'name' ? 'Pink Wikipedia with little hearts, softer links, rounder boxes and a calmer sidebar' : 'Pink Wikipedia', css: RULES.map((c) => `a{color:${c}}`).join(''), ...(phase === 'js' ? { js: 'x'.repeat(1500) } : {}) } });
+    if (['writing', 'answer'].includes(phase)) go({ type: 'text', delta: 'Wikipedia is pink now, with little hearts in the' });
+    return w;
+  };
   const statusFor = {
     cloud, 'cloud-new': cloud, 'cloud-only': cloud,
     connected,
@@ -60,28 +77,59 @@
   };
   const ownKey = state.startsWith('own-key');
   const store = {
-    local: { brain: ownKey || state.startsWith('cloud') ? 'api' : 'companion', provider: ownKey ? 'anthropic' : 'beedazzle', ...(state === 'own-key' ? { apiKeys: { anthropic: 'demo' } } : {}), appAgents: { agent: 'claude', agents }, ...(state === 'unpaired' || state === 'cloud-only' || ownKey ? {} : { companionToken: 'demo' }), ...(ownKey ? {} : { accountToken: 'demo' }), mods, chats, siteChats: { 'news.example.com': 'chat-news' } },
-    session: { bridgeStatus: statusFor[state] || connected, aiBalance: { for: 'https://api.beedazzle.app demo', at: now, balance } },
+    local: { brain: ownKey || state.startsWith('cloud') || playing || (phase && phase !== 'app') ? 'api' : 'companion', provider: ownKey ? 'anthropic' : 'beedazzle', ...(state === 'own-key' ? { apiKeys: { anthropic: 'demo' } } : {}), appAgents: { agent: 'claude', agents }, ...(state === 'unpaired' || state === 'cloud-only' || ownKey ? {} : { companionToken: 'demo' }), ...(ownKey ? {} : { accountToken: 'demo' }), mods, chats, siteChats: { 'news.example.com': 'chat-news' } },
+    session: { bridgeStatus: (phase && phase !== 'app' && phase !== 'needs-you' ? { ...cloud, runs: [{ chat: 'chat-news', started: now }] } : phase === 'app' ? { ...connected, runs: [{ chat: 'chat-news', started: now - 5e3 }] } : phase === 'needs-you' ? cloud : statusFor[state]) || connected, ...(phase && phase !== 'needs-you' ? { 'work:chat-news': moment() } : {}), aiBalance: { for: 'https://api.beedazzle.app demo', at: now, balance } },
   };
+  if (phase) log.splice(...(phase === 'steps' ? [4, 1] : phase === 'needs-you' ? [4, 1, { id: 'r1', type: 'reply', text: 'It will add a button that jumps to the comments.' }, { id: 'n1', type: 'notice', text: 'This change needs Allow User Scripts, a switch in Chrome.', action: 'scripts' }] : [1, 4]));
+  if (playing) Object.assign(store, { local: { brain: 'api', provider: 'beedazzle', accountToken: 'bd_desktop_demo', analytics: false, mods: {} }, session: {} });
   try { Object.assign(store, JSON.parse(sessionStorage.getItem('bd-harness') || 'null') || {}); } catch {}
   const listeners = [];
   const area = (n) => ({
     get: async (keys) => Object.fromEntries([].concat(keys ?? Object.keys(store[n])).filter((k) => k in store[n]).map((k) => [k, structuredClone(store[n][k])])),
-    set: async (o) => { Object.assign(store[n], structuredClone(o)); listeners.forEach((f) => f(o, n)); },
-    remove: async (keys) => { for (const k of [].concat(keys)) delete store[n][k]; listeners.forEach((f) => f({}, n)); },
+    set: async (o) => {
+      const changes = {};
+      for (const [k, v] of Object.entries(o)) if (JSON.stringify(store[n][k]) !== JSON.stringify(v)) changes[k] = { oldValue: store[n][k], newValue: structuredClone(v) };
+      Object.assign(store[n], structuredClone(o));
+      if (Object.keys(changes).length) listeners.forEach((f) => f(changes, n));
+    },
+    remove: async (keys) => {
+      const changes = {};
+      for (const k of [].concat(keys)) if (k in store[n]) { changes[k] = { oldValue: store[n][k] }; delete store[n][k]; }
+      if (Object.keys(changes).length) listeners.forEach((f) => f(changes, n));
+    },
   });
   window.harness = { store };
+  // The background, when it runs here too (play), answers the panel's messages.
+  const onMessage = ev(), none = async () => {};
+  const sendMessage = (m) => new Promise((resolve) => {
+    window.harness.last = m;
+    // Usage analytics would go round in a circle: panel and background share this page.
+    if (!playing || m.type === 'beedazzle-track') return resolve({ ok: true });
+    for (const f of onMessage.fns) if (f(m, { id: 'demo', origin: 'chrome-extension://demo', url: 'chrome-extension://demo/quickpanel.html' }, resolve) === true) return;
+    resolve();
+  });
   window.chrome = {
-    runtime: { id: 'demo', getURL: (p) => new URL(p, document.baseURI).href, onMessage: ev(), onUserScriptMessage: ev(), sendMessage: async (m) => { window.harness.last = m; return { ok: true }; } },
+    runtime: { id: 'demo', getURL: (p) => new URL(p, document.baseURI).href, getManifest: () => ({ version: '0' }), connect: () => ({ onDisconnect: ev() }), onMessage, onUserScriptMessage: ev(), onInstalled: ev(), onStartup: ev(), onConnect: ev(), onMessageExternal: ev(), sendMessage },
+    sidePanel: { setPanelBehavior: none }, action: { setBadgeText: none, setBadgeBackgroundColor: none }, commands: { onCommand: ev() }, alarms: { create() {}, onAlarm: ev() },
+    scripting: { executeScript: async ({ func }) => [{ result: func?.name === 'pageOutline' ? { url: tab.url, title: tab.title, outline: '<body>', truncated: false } : { ok: true } }], insertCSS: none, removeCSS: none },
     storage: { local: area('local'), session: area('session'), onChanged: { addListener: (f) => listeners.push(f) } },
-    tabs: { query: async () => [tab], get: async () => tab, onActivated: ev(), onUpdated: ev(), onRemoved: ev(), create: async (o) => { window.harness.opened = o.url; }, reload() {} },
-    windows: { getAll: async () => [{ id: 1, focused: true, tabs: [tab] }] },
+    tabs: { query: async () => [tab], get: async () => tab, onActivated: ev(), onUpdated: ev(), onRemoved: ev(), sendMessage: none, create: async (o) => { window.harness.opened = o.url; }, reload() {} },
+    windows: { getAll: async () => [{ id: 1, focused: true, tabs: [tab] }], WINDOW_ID_NONE: -1, onFocusChanged: ev(), onRemoved: ev() },
     userScripts: { getScripts: async () => [] },
     debugger: { onEvent: ev(), onDetach: ev() },
   };
   const html = await (await fetch('quickpanel.html')).text();
   document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
-  await import(new URL('quickpanel.js', document.baseURI).href);
+  const panel = () => import(new URL('quickpanel.js', document.baseURI).href);
+  if (playing) await (await import(new URL('../test/visual/play.js', document.baseURI).href)).play(panel);
+  else await panel();
+  // What the panel does by itself, a moment after it opened: a message lands, Stop is pressed, it is done.
+  if (['message', 'stopped', 'done'].includes(phase)) setTimeout(() => {
+    const work = store.session['work:chat-news'], { session } = window.chrome.storage;
+    if (phase === 'message') session.set({ 'work:chat-news': { ...work, said: work.said + 1 } });
+    if (phase === 'stopped') (document.getElementById('stop') ?? document.getElementById('send')).click();
+    if (phase === 'done') session.set({ 'work:chat-news': { ...work, ok: true } }).then(() => session.remove('work:chat-news'));
+  }, 400);
 </script>
 </body>
 </html>

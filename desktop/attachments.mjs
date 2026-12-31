@@ -54,6 +54,15 @@ export class Attachments {
       this.batches.set(id, { files, reserved }); return id;
     } catch (error) { this.allocated -= reserved; throw error; }
   }
+  // More files for a request that is running; answers those files.
+  async extend(id, paths = []) {
+    if (!paths.length) return { list: [], images: [] };
+    const more = await this.capture(paths), added = this.batches.get(more), batch = this.batches.get(id);
+    this.batches.delete(more);
+    if (!batch || batch.files.length + added.files.length > this.limits.count * 4) { this.allocated -= added.reserved; throw new Error('Wait for BeeDazzle to finish before attaching more files.'); }
+    batch.files.push(...added.files); batch.reserved += added.reserved;
+    return { list: added.files.map(metadata), images: added.files.filter(direct).map(f => ({ name: f.name, mime: f.mime, data: f.data })) };
+  }
   release(id) { const batch = this.batches.get(id); if (batch) { this.allocated -= batch.reserved; this.batches.delete(id); } }
   list(id) { return this.require(id).files.map(metadata); }
   // The request's pictures to hand the agent with the request itself.

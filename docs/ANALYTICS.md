@@ -75,13 +75,18 @@ stopped }` to the reply it hands the extension); a request from the app's window
 | `extension_installed` | extension | `reason: "install"` |
 | `extension_updated` | extension | `reason: "update"`, `previous_version` |
 | `app_opened` | app | `shell` (`mac`, `linux`, `windows`) |
-| `panel_opened` | extension | `view`: `chat` (the panel), `advanced settings` or `setup` (the page a new install opens) |
+| `welcome_seen` | extension | `view`: `start` (asks to sign in) or `ready` (signed in: pick a first change) of the page a new install opens |
+| `sign_in_started` | extension | `from`: `welcome`, `panel`, `advanced settings` or `palette` |
+| `sign_in_done` | extension | `from`: the same |
+| `first_try_picked` | extension | `domain`: which of the welcome page's changes |
+| `first_change_saved` | extension | `domain`, `kind`: once per install, with the first change ever saved in it |
+| `panel_opened` | extension | `view`: `chat` (the panel), `advanced settings` or `setup` (the page that connects the BeeDazzle app) |
 | `app_paired` | extension | `kind`: `store` (approved at once) or `code` (a copy that showed a code) |
 | `palette_opened` | extension | |
 | `window_opened` | app (Linux/Windows) | |
 | `side_bee_opened` | app (Linux/Windows) | |
-| `request_sent` | both | `via` (`app`, `cloud`, `api`, `local`), `from` (`panel`, `palette`, `window`, `side bee`, `mac`), `agent` (`claude`, `codex`; or the API provider: `beedazzle`, `anthropic`, `openai`, `google`, `openrouter`), `model`, `effort`, `attachments` (a count), `app` (app requests: `discord`, `notion`, `spotify`, `chrome`…), `interrupted` (sent while the same chat was working) |
-| `request_finished` | both | the same as `request sent`, plus `ok`, `stopped` (the person stopped it), `seconds`, `steps` (tool calls), `tokens` and `cost_usd` (when the agent reports them) |
+| `request_sent` | both | `via` (`app`, `cloud`, `api`, `local`), `from` (`panel`, `palette`, `advanced settings`, `welcome` (a first try), `window`, `side bee`, `mac`), `agent` (`claude`, `codex`; the app's own BeeDazzle AI: `beedazzle`; or the API provider: `beedazzle`, `anthropic`, `openai`, `google`, `openrouter`), `model`, `effort`, `attachments` (a count), `app` (app requests: `discord`, `notion`, `spotify`, `chrome`…), `interrupted` (sent while the same chat was working) |
+| `request_finished` | both | the same as `request sent`, plus `ok`, `stopped` (the person stopped it), `seconds`, `steps` (tool calls), `added` (messages sent into it while it worked, a count, never their words), `tokens` and `cost_usd` (when the agent reports them) |
 | `mod_saved` | both | `domain` (extension) or `app`, `kind` (`css`, `js`, `css+js`), `new` (a new change rather than a revision) |
 | `mod_toggled` | both | `domain` or `app`, `on` |
 | `mod_deleted` | both | `domain` or `app` |
@@ -96,7 +101,8 @@ stopped }` to the reply it hands the extension); a request from the app's window
 | `setting_changed` | both | `setting` (its name only, never its value) |
 | `ai_provider_chosen` | extension | `provider` (`beedazzle`, `anthropic`, `openai`, `google`, `openrouter`), when Advanced settings saves a different provider or the panel's model picker switches to one |
 | `use_beedazzle_ai_clicked` | extension | (the panel's "Use BeeDazzle AI", offered while the app isn't ready; it switches to BeeDazzle AI) |
-| `add_own_key_clicked` | extension | `from` (`panel`, `advanced settings`): "Add your own key" once BeeDazzle AI's free credits are gone |
+| `add_own_key_clicked` | extension | `from` (`panel`, `advanced settings`): "Add your own key" once BeeDazzle AI's credits are gone, or "Use your own key" in the model picker |
+| `see_plans_clicked` | extension | `from` (`panel`, `advanced settings`): "See plans" once the credits are gone, or "More models" in the model picker |
 | `error` | both | `type` (a short machine word, like `request`, `pairing`, `dictation`, `update`, `hub`), `message` (our own words) |
 | `$identify` | both | `$anon_distinct_id`, `$set: { has_extension: true }` or `{ has_app: true }` |
 

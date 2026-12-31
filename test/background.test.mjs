@@ -165,6 +165,18 @@ try {
   assert.ok(r.text.includes('make it blue'), r.text);
   step('a chat message reaches wait_for_message');
 
+  const again = (input) => call('save_mod', { id: saved.id, name: 'Red heading', matches: ['https://example.com/*'], ...input });
+  const last = () => store.local.mods[saved.id];
+  r = await again({ js: 'glow()' });
+  assert.ok(!r.isError && last().css.includes('color: red') && last().js === 'glow()', r.text);
+  assert.equal(JSON.parse(r.text).kept, 'Kept its CSS, which you left out. Send css: "" to remove it.');
+  r = await again({ css: 'h1 { color: blue !important; }' });
+  assert.ok(!r.isError && last().css.includes('color: blue') && last().js === 'glow()', r.text);
+  assert.equal(JSON.parse(r.text).kept, 'Kept its JavaScript, which you left out. Send js: "" to remove it.');
+  r = await again({ js: '' });
+  assert.ok(!r.isError && last().css.includes('color: blue') && last().js === '', r.text);
+  step('a second save keeps the code it leaves out; "" takes it away');
+
   r = await call('delete_mod', { id: saved.id });
   assert.ok(!r.isError && registered.size === 0, r.text);
   step('delete_mod removes it');

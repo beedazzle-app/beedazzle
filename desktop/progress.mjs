@@ -1,3 +1,4 @@
+import { startWork, workAfter } from '../extension/work.js';
 // What the agent is doing right now, for the status line (the Mac app and the Chrome panel show it).
 const labels = {
   list_attachments: 'Checking attached files', read_attachment: 'Reading your attachment',
@@ -13,6 +14,17 @@ const labels = {
   run_native_code: 'Running code inside the app', attach_runtime: 'Connecting inside the app', save_runtime_mod: 'Saving your change',
   save_panel: 'Saving the panel', undo: 'Undoing a change', restore_original: 'Restoring the original look',
 };
+// The same for the working screen: work.js knows the page's tools, so each of the app's goes under the one it is
+// like. What isn't here is 'trying'.
+const LIKE = {
+  screenshot_app: 'screenshot', inspect_panel: 'screenshot', inspect_surface: 'screenshot',
+  inspect_app: 'get_page', get_mapping: 'get_page', read_mapping: 'get_page', get_panel: 'get_page',
+  list_attachments: 'find', read_attachment: 'find', list_apps: 'find', list_windows: 'find', discover_app: 'find', runtime_status: 'find', verify_mapping: 'find',
+  list_runtime_classes: 'find', inspect_runtime_class: 'find', list_runtime_modules: 'find', inspect_runtime_module: 'find',
+  save_image_background: 'save_mod', save_surface: 'save_mod', save_panel: 'save_mod', save_runtime_mod: 'save_mod',
+};
+// A change written as code inside the app counts as its JavaScript.
+const asWork = ev => ev.name ? { ...ev, name: LIKE[ev.name] || ev.name, ...(ev.input && ev.name === 'save_runtime_mod' ? { input: Object.fromEntries(Object.entries(ev.input).map(([k, v]) => [k === 'code' ? 'js' : k, v])) } : {}) } : ev;
 // Each tool call in plain words for the trace people can open in the app window: what the agent did,
 // in the app it did it to, and what it passed (code, a selector or a name) to look at if they want.
 // A tool that runs code or input can carry the agent's own few words on what the call is for (its
@@ -137,9 +149,15 @@ const SAVES = new Set(['save_mod', 'save_image_background', 'save_surface', 'sav
 export class RunProgress {
   // app: the app's name when known ("Discord"); page: the run is about a page in Chrome. saveImage keeps a
   // screenshot the agent took (base64, mime) and answers its file name, which the step then carries.
-  constructor({ target, app = '', page = false, now = Date.now, notify = () => {}, saveImage = null }) {
-    Object.assign(this, { target, now, notify, saveImage }); this.place = placeOf(app, page); this.started = now(); this.lastActivity = this.started; this.spend = null;
+  constructor({ target, app = '', page = false, now = Date.now, notify = () => {}, working = () => {}, saveImage = null }) {
+    Object.assign(this, { target, now, notify, working, saveImage }); this.place = placeOf(app, page); this.started = now(); this.lastActivity = this.started; this.spend = null;
     this.phase = 'Preparing your request'; this.lastStep = ''; this.active = new Map(); this.calls = 0; this.notes = 0; this.trace = [];
+    this.work = startWork(this.started, 'thinking');
+  }
+  // What the working screen shows (extension/work.js): each step here, and what BeeDazzle AI says while it thinks and writes.
+  event(ev) {
+    const next = workAfter(this.work, asWork(ev), this.now());
+    if (next !== this.work) { this.work = next; this.lastActivity = this.now(); this.working(); }
   }
   stage(phase) { this.phase = phase; this.lastActivity = this.now(); this.notify(); }
   // Tokens so far and, when known, what they would have cost at API prices: { tokens, usd? }.
@@ -159,7 +177,7 @@ export class RunProgress {
     step = { id, tool: name, what: said || step.now || doing(step.what), ...(step.detail ? { detail: step.detail } : {}), ...(input ? { input } : {}), ok: null, ms: 0, at: started };
     kinds.set(step, { name, what: done, times: 1 });
     this.trace.push(step); if (this.trace.length > STEPS) this.trace.shift();
-    this.active.set(id, label); this.lastActivity = started; this.notify();
+    this.active.set(id, label); this.event({ type: 'tool', name, input: a }); this.lastActivity = started; this.notify();
     let failed = false;
     try {
       const value = await work(); failed = !!value?.isError;
@@ -181,6 +199,9 @@ export class RunProgress {
       step.ok = !failed; step.ms = Math.max(0, this.now() - started); step.what = kinds.get(step).what;
       if (!failed) this.fold(step);
       this.active.delete(id); this.lastActivity = this.now();
+      const phase = this.work.phase;
+      this.event({ type: 'tool_result', name, isError: failed });
+      if (this.active.size) this.work = { ...this.work, phase }; // another step still runs
       this.lastStep = `${label}: ${failed ? 'reported a problem' : 'finished'}`;
       this.phase = failed ? 'Agent is handling a tool error' : ['save_mod', 'save_image_background', 'save_surface'].includes(name) ? 'Change saved; agent is checking the result' : 'Waiting for the agent’s next step';
       this.notify();
@@ -214,12 +235,14 @@ export class RunProgress {
     const head = last?.note === 'say' ? last.what.replace(/\n…$/, '').replace(/\s+/g, ' ').trim().slice(0, 200) : '';
     if (head && said.startsWith(head)) this.trace.pop();
   }
+  // The steps so far, when an answer is given and the run goes on: the next ones start a list of their own.
+  split() { const steps = this.steps(); this.trace = []; return steps; }
   steps() { return this.trace.map(s => ({ ...s })); }
   snapshot() {
     const seconds = Math.max(0, Math.floor((this.now() - this.started) / 1000));
     const elapsed = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
     const idle = Math.max(0, Math.floor((this.now() - this.lastActivity) / 1000));
     const phase = this.active.values().next().value || this.phase;
-    return { target: this.target, text: `${phase} · ${elapsed}`, detail: !this.active.size && idle >= 30 ? `No new app activity for ${idle}s. You can keep waiting or press Stop.` : this.lastStep, calls: this.calls, elapsed_seconds: seconds, steps: this.steps(), ...(this.spend ? { usage: this.spend } : {}) };
+    return { target: this.target, text: `${phase} · ${elapsed}`, detail: !this.active.size && idle >= 30 ? `No new app activity for ${idle}s. You can keep waiting or press Stop.` : this.lastStep, calls: this.calls, elapsed_seconds: seconds, steps: this.steps(), work: this.work, ...(this.spend ? { usage: this.spend } : {}) };
   }
 }

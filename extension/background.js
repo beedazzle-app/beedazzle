@@ -4,13 +4,16 @@
 // bridge (development). It runs here so it keeps working with the panel closed.
 import { registerAll, editLog, getMods, userScriptsOn, siteOf, startRun, chatFor } from './shared.js';
 import { activeTab, editable, execTool, pinnedTool, quoted, browserTool, describeTool, describeResult, modSummary, modsFor, readPage } from './actions.js';
-import { PROVIDERS, API_SETTING_KEYS, apiSettings, runChat, providerErrorText, errorAction } from './providers.js';
+import { PROVIDERS, API_SETTING_KEYS, MODE_SETTING_KEYS, apiSettings, creditsSaid, runChat, providerErrorText, errorAction, startMode, usableModel } from './providers.js';
 import { loadBalance } from './credits.js';
 import Anthropic from './lib/anthropic.mjs';
 import { companionLoop, earlier, companionChat, companionFetch, startApp, appRunning, shareAccount } from './companion.js';
 import { track, flushAnalytics, refreshAccount, identify } from './analytics.js';
-import { startHub } from './hub.js';
+import { backToMod, startHub } from './hub.js';
 import { askAi, forgetGone, isAsk, resumeAi } from './change-ai.js';
+import { Inbox } from './inbox.js';
+import { clearOldPreviews, startPreview } from './preview.js';
+import { beginWork, endWork, workEvent } from './working.js';
 import { syncChanges, syncIfStale, syncSoon } from './sync.js';
 import { isPackaged } from './featured-mods.js';
 import { isRecordRoomRequest, readRecordRoom } from './featured/needle/asset.js';
@@ -26,10 +29,10 @@ const syncScripts = () => registerAll().catch((e) => console.warn('BeeDazzle: re
 chrome.runtime.onInstalled.addListener(syncScripts);
 chrome.runtime.onStartup.addListener(syncScripts);
 
-// 'cloud' | 'local' | 'api'
+// `mode`: who answers (providers.js startMode).
 async function settings() {
-  const s = await chrome.storage.local.get(['brain', 'cloudToken', 'cloudApi']);
-  return { mode: ['cloud', 'local', 'api', 'companion'].includes(s.brain) ? s.brain : 'companion', token: s.cloudToken ?? null, api: (s.cloudApi || DEFAULT_CLOUD).replace(/\/$/, '') };
+  const s = await chrome.storage.local.get([...MODE_SETTING_KEYS, 'cloudApi']);
+  return { mode: startMode(s), token: s.cloudToken ?? null, api: (s.cloudApi || DEFAULT_CLOUD).replace(/\/$/, '') };
 }
 
 function browserName() {
@@ -100,7 +103,7 @@ async function runCommand(name, input) {
 // an API mode request, which may not be the last one started.
 async function handleCall(id, name, input = {}, chat, run = runCommand) {
   if (name === 'reply') return runCommand(name, input);
-  await editLog((log) => log.push({ id, type: 'tool', text: describeTool(name, input), state: 'working' }), chat);
+  await editLog((log) => log.push({ id, type: 'tool', tool: name, text: describeTool(name, input), state: 'working' }), chat);
   let outcome;
   try {
     outcome = await Promise.race([
@@ -111,12 +114,14 @@ async function handleCall(id, name, input = {}, chat, run = runCommand) {
     outcome = { content: `Tool failed: ${e?.message || e}`, isError: true };
     track('error', { type: 'tool', message: name });
   }
-  runStep(chat ? 'api' : currentRun());
+  const waits = needsSwitch(chat, outcome);
+  outcome = heard(chat, name, outcome);
+  runStep(chat ?? currentRun());
   await editLog((log) => {
     const entry = log.find((e) => e.id === id);
     if (!entry) return;
-    entry.text = describeResult(name, input, outcome.content, outcome.isError);
-    entry.state = outcome.isError ? 'error' : 'done';
+    if (!waits) entry.text = describeResult(name, input, outcome.content, outcome.isError);
+    entry.state = waits ? 'waits' : outcome.isError ? 'error' : 'done';
   }, chat);
   return outcome;
 }
@@ -124,9 +129,10 @@ async function handleCall(id, name, input = {}, chat, run = runCommand) {
 // Replies go to the panel's log and to the keybind menu, if it's open where the question came from.
 let lastAskTab = null;
 // An error (a stopped request, say) is a quiet note rather than a reply. `action`: what the panel offers
-// beside it (providers.js errorAction).
-async function showReply(text, error = false, chat, action) {
-  await editLog((log) => log.push({ id: `reply-${Date.now()}`, type: error ? 'notice' : 'reply', text: error && text === 'Request cancelled.' ? 'Stopped.' : text, ...(action ? { action } : {}) }), chat);
+// beside it (providers.js errorAction), instead of the addresses in the words. `before`: messages in the log that it
+// doesn't answer yet, since they were sent while it was being written.
+async function showReply(text, error = false, chat, action, before = []) {
+  await editLog((log) => log.splice(log.findIndex((e) => before.includes(e.id)) >>> 0, 0, { id: `reply-${Date.now()}`, type: error ? 'notice' : 'reply', text: error && text === 'Request cancelled.' ? 'Stopped.' : action === 'add-key' ? creditsSaid(text) : text, ...(action ? { action } : {}) }), chat);
   if (!panels.size) {
     const { unread = 0 } = await chrome.storage.session.get('unread');
     await chrome.storage.session.set({ unread: unread + 1 });
@@ -154,8 +160,7 @@ async function cloudConnect() {
   const socket = new WebSocket(url);
   ws = socket;
   socket.onopen = () => {
-    scriptsState = userScriptsOn();
-    socket.send(JSON.stringify({ type: 'hello', token: s.token, version: VERSION, browser_name: browserName(), user_scripts: scriptsState }));
+    socket.send(JSON.stringify({ type: 'hello', token: s.token, version: VERSION, browser_name: browserName(), user_scripts: userScriptsOn() }));
   };
   socket.onmessage = (e) => {
     let msg;
@@ -213,7 +218,8 @@ function checkScripts() {
   if (on === scriptsState) return;
   const was = scriptsState;
   scriptsState = on;
-  if (on && was === false) syncScripts();
+  // Also after a restart of this worker, which doesn't know what the switch was before.
+  if (on) syncScripts().then(scriptsOn).catch((e) => console.warn('BeeDazzle: could not carry on', e?.message));
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'state', user_scripts: on }));
 }
 setInterval(checkScripts, 3000);
@@ -263,54 +269,298 @@ async function unlink() {
 // ---------- the BeeDazzle account ----------
 // The panel signs in like the desktop app does (device flow, client 'desktop'): that token syncs changes
 // (sync.js), dictates and uses BeeDazzle AI. It is kept apart from the browser token above, whatever mode the extension runs in.
-let accountLinking = null;
+// A sign-in under way is kept in session storage (`signIn`), so it goes on after a restart of this worker:
+// { code, device, url, interval, until, from, tab, back, then }. `tab` is where the sign-in page is, `back` where
+// the person was, and `then` a request they had already typed, sent once they are signed in.
+let accountAsking = null; // a code being fetched
+let accountPolling = false;
 const DESKTOP_TOKEN = /^bd_desktop_[A-Za-z0-9]+$/;
 const setAccount = (account) => chrome.storage.session.set({ account });
-async function accountLink() {
-  if (accountLinking) {
-    chrome.tabs.create({ url: accountLinking.url });
+const signInNow = async () => {
+  const { signIn } = await chrome.storage.session.get('signIn');
+  return signIn?.until > Date.now() ? signIn : null;
+};
+const patchSignIn = async (patch) => {
+  const signIn = await signInNow();
+  if (signIn) await chrome.storage.session.set({ signIn: { ...signIn, ...patch } });
+};
+
+// `from`: 'welcome' (its tab goes to the sign-in page and comes back), 'panel', 'advanced settings' or 'palette'.
+const accountLink = (o) => (accountAsking ||= linkAccount(o).finally(() => { accountAsking = null; }));
+async function linkAccount({ from = 'panel', tab = null, then = null } = {}) {
+  const underWay = await signInNow();
+  if (underWay) {
+    await patchSignIn({ from, ...(then ? { then } : {}) });
+    await showSignIn(tab);
+    waitForSignIn();
     return { ok: true };
   }
   // Signed in to the BeeDazzle app already? Then that is this sign-in too, with no code to approve.
   await chrome.storage.local.remove('accountSignedOut');
-  if (await shareAccount().catch(() => null)) { await setAccount({}); return { ok: true, shared: true }; }
+  if (await shareAccount().catch(() => null)) {
+    await setAccount({});
+    if (then) sendLater(then);
+    return { ok: true, shared: true };
+  }
   const s = await settings();
-  const res = await fetch(`${s.api}/v1/device/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'desktop', name: `BeeDazzle extension in ${browserName()}` }) });
+  const res = await fetch(`${s.api}/v1/device/start`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client: 'desktop', name: `BeeDazzle extension in ${browserName()}` }) })
+    .catch(() => { throw new Error('Couldn’t reach BeeDazzle. Check your connection and try again.'); });
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(d.error ?? `BeeDazzle answered ${res.status}`);
-  const run = (accountLinking = { url: d.verification_uri });
-  await setAccount({ linking: { code: d.user_code }, notice: null });
-  chrome.tabs.create({ url: d.verification_uri });
-  (async () => {
-    try {
-      const until = Date.now() + d.expires_in * 1000;
-      while (Date.now() < until && accountLinking === run) {
-        await new Promise((r) => setTimeout(r, (d.interval ?? 3) * 1000));
-        await chrome.storage.session.get('account'); // keeps the worker awake
-        const p = await fetch(`${s.api}/v1/device/poll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: d.device_code }) }).then((r) => r.json()).catch(() => ({ status: 'pending' }));
-        if (p.status === 'pending' || accountLinking !== run) continue;
-        if (p.status === 'approved' && DESKTOP_TOKEN.test(p.token ?? '')) {
-          await chrome.storage.local.set({ accountToken: p.token });
-          shareAccount().catch(() => {}); // and the app, if it isn't signed in yet
-          return setAccount({});
-        }
-        // A server from before dictation sign-ins ignores `client` and links a browser instead. That
-        // token can't dictate and isn't kept, so say what happened rather than "expired".
-        if (p.status === 'approved') return setAccount({ notice: 'BeeDazzle linked this browser instead of signing in for dictation. Try again later; unlink the extra browser under Security on beedazzle.app.' });
-        return setAccount({ notice: p.status === 'denied' ? 'Sign-in was denied.' : 'The sign-in code expired. Try again.' });
-      }
-      if (accountLinking === run) await setAccount({ notice: 'The sign-in code expired. Try again.' });
-    } finally {
-      if (accountLinking === run) accountLinking = null;
-    }
-  })();
+  const until = Date.now() + d.expires_in * 1000;
+  await chrome.storage.session.set({ signIn: { code: d.user_code, device: d.device_code, url: d.verification_uri, interval: d.interval ?? 3, until, from, tab: null, back: null, then } });
+  await setAccount({ linking: { code: d.user_code, expires_at: until }, notice: null });
+  track('sign_in_started', { from });
+  await showSignIn(tab);
+  waitForSignIn();
   return { ok: true };
 }
+
+// Puts the sign-in page in front of the person: in the welcome page's own tab, else in the tab it already has, else in a new one.
+async function showSignIn(tab) {
+  const signIn = await signInNow();
+  if (!signIn) return;
+  if (signIn.from === 'welcome' && tab) {
+    await chrome.tabs.update(tab.id, { url: signIn.url });
+    return patchSignIn({ tab: tab.id, back: null });
+  }
+  if (tab && tab.id !== signIn.tab) await patchSignIn({ back: tab.id });
+  const there = await signInTab(signIn);
+  if (there) return chrome.tabs.update(there.id, { active: true });
+  const made = await chrome.tabs.create({ url: signIn.url });
+  await patchSignIn({ tab: made?.id ?? null });
+}
+
+// The tab the sign-in is in, while it is still on that site.
+async function signInTab({ tab, url, code }) {
+  const on = (t) => { try { return new URL(t.url).origin === new URL(url).origin; } catch { return false; } };
+  const ours = tab == null ? null : await chrome.tabs.get(tab).catch(() => null);
+  if (ours && on(ours)) return ours;
+  return (await chrome.tabs.query({}).catch(() => [])).find((t) => on(t) && t.url.includes(code)) ?? null;
+}
+
+async function waitForSignIn() {
+  if (accountPolling) return;
+  accountPolling = true;
+  try {
+    for (let run; (run = await signInNow());) {
+      await new Promise((r) => setTimeout(r, run.interval * 1000));
+      const s = await settings();
+      const p = await fetch(`${s.api}/v1/device/poll`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device_code: run.device }) }).then((r) => r.json()).catch(() => ({ status: 'pending' }));
+      const now = await signInNow();
+      // Signed out or started again meanwhile.
+      if (now?.code !== run.code) continue;
+      if (p.status === 'approved' && DESKTOP_TOKEN.test(p.token ?? '')) {
+        await chrome.storage.local.set({ accountToken: p.token });
+        shareAccount().catch(() => {}); // and the app, if it isn't signed in yet
+        await signInOver(now, true);
+      } else if (p.status === 'approved') {
+        // A server from before dictation sign-ins ignores `client` and links a browser instead. That
+        // token can't dictate and isn't kept, so say what happened rather than "expired".
+        await signInOver(now, false, 'BeeDazzle linked this browser instead of signing in for dictation. Try again later; unlink the extra browser under Security on beedazzle.app.');
+      } else if (p.status === 'denied') await signInOver(now, false, 'Sign-in was denied.');
+      else if (p.status === 'expired') await signInOver(now, false, 'The sign-in code expired. Try again.');
+    }
+    const { signIn } = await chrome.storage.session.get('signIn');
+    if (signIn) await signInOver(signIn, false, 'The sign-in code expired. Try again.');
+  } finally {
+    accountPolling = false;
+  }
+}
+
+// Back to where the person started: welcome.html, which goes on with a first change, or the site they were on.
+async function signInOver(signIn, ok, notice) {
+  await chrome.storage.session.remove('signIn');
+  await setAccount(ok ? {} : { notice });
+  if (ok) track('sign_in_done', { from: signIn.from });
+  try {
+    const there = await signInTab(signIn);
+    if (signIn.from === 'welcome') {
+      const url = chrome.runtime.getURL('welcome.html');
+      if (there) await chrome.tabs.update(there.id, { url });
+      else if (ok) await chrome.tabs.create({ url });
+    } else if (ok && signIn.back != null && there?.id === signIn.tab) {
+      // Only the tab opened for it is closed, and only when the one before is still there.
+      const back = await chrome.tabs.get(signIn.back).catch(() => null);
+      if (back) {
+        if (there.active) await chrome.tabs.update(back.id, { active: true });
+        await chrome.tabs.remove(there.id);
+      }
+    }
+  } catch (e) {
+    console.warn('BeeDazzle: could not go back after signing in', e?.message);
+  }
+  if (ok && signIn.then) sendLater(signIn.then);
+}
+
 async function accountSignOut() {
-  accountLinking = null;
+  await chrome.storage.session.remove('signIn');
   await chrome.storage.local.remove('accountToken');
   await chrome.storage.local.set({ accountSignedOut: true });
   await setAccount({});
+}
+
+// Sends a request typed before the sign-in, on the site it was typed for.
+async function sendLater({ text, tabId, host, from }) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab && siteOf(tab.url) === host) sendForThem(text, tab, from);
+}
+// A request nobody is waiting on in a page: what went wrong goes in its chat.
+const sendForThem = (text, tab, from) => sendChat(text, tab, false, from).catch(async (e) => {
+  track('error', { type: 'request', message: e?.message || String(e) });
+  await showReply(String(e?.message || e), true, await chatFor(siteOf(tab.url)));
+});
+
+// ---------- the first try ----------
+// welcome.js sends its tab to a site and leaves what was picked there in session storage (`firstTry`). Once that
+// tab has that site, the request goes out as if typed in the panel: once, with or without the panel open.
+const FIRST_TRY_MS = 5 * 60 * 1000; // a site may first ask about cookies, or a sign-in of its own
+async function runFirstTry(tabId) {
+  const found = await navigator.locks.request('beedazzle-first-try', async () => {
+    const { firstTry } = await chrome.storage.session.get('firstTry');
+    if (!firstTry || firstTry.tabId !== tabId) return null;
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    const late = !(Date.now() - firstTry.at < FIRST_TRY_MS);
+    if (tab && !late) {
+      if (tab.status !== 'complete' || siteOf(tab.url) !== siteOf(firstTry.url)) return null;
+      // A page that didn't load has the site's address too, but can't be read.
+      const read = await chrome.scripting.executeScript({ target: { tabId }, func: () => location.protocol }).catch(() => null);
+      if (!read) return null;
+    }
+    await chrome.storage.session.remove('firstTry');
+    return tab && !late ? { tab, text: firstTry.text } : null;
+  });
+  if (found) await sendForThem(found.text, found.tab, 'welcome');
+}
+chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === 'complete') runFirstTry(tabId).catch(() => {}); });
+
+// ---------- Allow User Scripts, when a change needs it ----------
+// CSS works without Chrome's switch, so it is asked for only when a change's JavaScript was refused for it. The
+// chat then gets one card, and once the switch is on the request is sent again by itself.
+const asks = new Map(); // chat -> { text, tab, from, refused }: requests from here that are being worked on
+const SCRIPTS_REFUSED = 'Not saved: Chrome’s Allow User Scripts is off, and JavaScript needs it. If CSS alone can do all of what was asked, save that instead. Otherwise stop here and say in one short sentence what the change will do: BeeDazzle shows the user the switch under your answer and sends you this request again once it is on.';
+const SCRIPTS_CARD = 'This change needs Allow User Scripts, a switch in Chrome.';
+const SCRIPTS_MS = 60 * 60 * 1000; // later than this, a request isn't sent again by itself
+const wantedScripts = async () => (await chrome.storage.session.get('scriptsWanted')).scriptsWanted ?? {};
+// Something needs the switch: a request that waits for it, or a saved change that is on (from another computer, say).
+const switchNeeded = async () => Object.keys(await wantedScripts()).length > 0 || Object.values(await getMods()).some((m) => m.enabled !== false && !!m.js?.trim());
+const changeWanted = (fn) => navigator.locks.request('beedazzle-scripts', async () => {
+  const wanted = await wantedScripts();
+  if (fn(wanted) === false) return;
+  await chrome.storage.session.set({ scriptsWanted: wanted });
+  await setStatus({ needScripts: await switchNeeded() });
+});
+
+// A save the chat's card explains is a step that waits, not one that failed.
+const needsSwitch = (chat, out) => !!out.needScripts && asks.has(chat);
+// What a tool call came to, as the agent hears it. A later save that worked (CSS alone) settles it.
+function heard(chat, name, out) {
+  const { needScripts, ...rest } = out;
+  if (name !== 'save_mod') return rest;
+  const ask = asks.get(chat);
+  if (!ask) {
+    // An agent working on its own: the panel only offers the switch.
+    if (needScripts) changeWanted((w) => { w[''] = { at: Date.now() }; }).catch(() => {});
+    return rest;
+  }
+  if (needScripts) ask.refused = true;
+  else if (!out.isError) ask.refused = false;
+  return needScripts ? { ...rest, content: SCRIPTS_REFUSED } : rest;
+}
+
+// The request in this chat is over: the card, if the switch is all that is missing.
+async function askedFor(chat, ok, ask = asks.get(chat)) {
+  if (asks.get(chat) === ask) asks.delete(chat);
+  if (!ok || !ask?.refused || userScriptsOn()) return;
+  await editLog((log) => log.push({ id: `scripts-${Date.now()}`, type: 'notice', text: SCRIPTS_CARD, action: 'scripts' }), chat);
+  await changeWanted((w) => { w[chat] = { text: ask.text, tabId: ask.tab.id, url: ask.tab.url, from: ask.from, at: Date.now() }; });
+}
+const closeCard = (chat, text) => editLog((log) => {
+  for (const e of log) if (e.action === 'scripts') { delete e.action; e.text = text; }
+}, chat);
+// Something else was asked in that chat meanwhile: that counts now.
+async function forgetWanted(chat) {
+  if (!(await wantedScripts())[chat]) return;
+  await changeWanted((w) => { delete w[chat]; });
+  await closeCard(chat, SCRIPTS_CARD);
+}
+
+// Without a permission for it, Chrome gives no address for its own pages: a tab with another one went elsewhere.
+const onChromePage = (tab) => !tab.url || tab.url.startsWith('chrome:');
+
+// BeeDazzle's Details page in chrome://extensions, where the switch is. `back`: the page on beedazzle.app that asked,
+// to come back to; without one it is the page of the request that waits.
+async function showScripts(back = null) {
+  if (userScriptsOn()) return checkScripts();
+  await navigator.locks.request('beedazzle-scripts-tab', async () => {
+    const { scriptsTab } = await chrome.storage.session.get('scriptsTab');
+    let tab = scriptsTab == null ? null : await chrome.tabs.get(scriptsTab).catch(() => null);
+    if (tab && onChromePage(tab)) await chrome.tabs.update(tab.id, { active: true });
+    else tab = null;
+    if (tab) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    else tab = await chrome.tabs.create({ url: `chrome://extensions/?id=${chrome.runtime.id}`, ...(back ? { windowId: back.windowId } : {}) });
+    await chrome.storage.session.set({ scriptsTab: tab.id, scriptsBack: back && { tabId: back.id, url: back.url } });
+  });
+  watchSwitch();
+}
+
+// While that tab is open, look every second, so that turning it on is noticed at once with the panel closed too. (Asking
+// for the tab also keeps this worker awake; one that was stopped all the same looks when the alarm starts it.)
+let watching = false;
+async function watchSwitch() {
+  if (watching) return;
+  watching = true;
+  try {
+    for (const end = Date.now() + 10 * 60 * 1000; Date.now() < end && !userScriptsOn();) {
+      const { scriptsTab } = await chrome.storage.session.get('scriptsTab');
+      if (scriptsTab == null) return;
+      if (!(await chrome.tabs.get(scriptsTab).catch(() => null))) return void (await chrome.storage.session.remove(['scriptsTab', 'scriptsBack'])); // closed: not now
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    checkScripts();
+  } finally {
+    watching = false;
+  }
+}
+
+// The switch is on: back to the page, and the requests that waited for it carry on.
+async function scriptsOn() {
+  const { scriptsTab, scriptsBack } = await chrome.storage.session.get(['scriptsTab', 'scriptsBack']);
+  if (!scriptsBack && !Object.keys(await wantedScripts()).length) return;
+  let waited = {};
+  await changeWanted((w) => { waited = { ...w }; for (const k of Object.keys(w)) delete w[k]; });
+  await chrome.storage.session.remove(['scriptsTab', 'scriptsBack']);
+  const chats = Object.entries(waited).filter(([chat]) => chat).sort(([, a], [, b]) => b.at - a.at);
+  const page = async (w) => {
+    const tab = await chrome.tabs.get(w.tabId).catch(() => null);
+    return tab && siteOf(tab.url) === siteOf(w.url) ? tab : null;
+  };
+  const back = scriptsBack ? await page(scriptsBack) : chats.length ? await page(chats[0][1]) : null;
+  if (scriptsTab != null && back) {
+    const details = await chrome.tabs.get(scriptsTab).catch(() => null);
+    if (details && onChromePage(details)) {
+      if (details.active) {
+        await chrome.tabs.update(back.id, { active: true });
+        if (back.windowId !== details.windowId) await chrome.windows.update(back.windowId, { focused: true }).catch(() => {});
+      }
+      await chrome.tabs.remove(scriptsTab).catch(() => {});
+    }
+  }
+  for (const [chat, w] of chats) {
+    await closeCard(chat, 'Allow User Scripts is on.');
+    const tab = await page(w);
+    if (tab && !asks.has(chat) && Date.now() - w.at < SCRIPTS_MS) await askAgain(chat, w, tab);
+  }
+}
+
+async function askAgain(chat, { text, from }, tab) {
+  const { mode } = await settings();
+  try {
+    if (mode === 'api') return void apiStart(text, tab, chat, from);
+    if (mode === 'companion') await appAsk(text, tab, chat, from, `Allow User Scripts is on now. Carry on with this: ${text}`);
+  } catch (e) {
+    await showReply(String(e?.message || e), true, chat);
+  }
 }
 
 // ---------- the local MCP bridge (development) ----------
@@ -347,8 +597,8 @@ async function localLoop() {
 }
 
 // ---------- usage analytics (analytics.js, docs/ANALYTICS.md) ----------
-// A request is counted when it is sent and again when its answer comes, under its chat (with the app)
-// or its mode; never what was asked or answered. The app adds its own count of steps and tokens.
+// A request is counted when it is sent and again when its answer comes, under its chat (with the app
+// and in API mode) or its mode; never what was asked or answered. The app adds its own count of steps and tokens.
 const runs = new Map();
 const currentRun = () => status.mode || 'companion';
 function runStarted(key, props) {
@@ -369,7 +619,8 @@ function runFinished(key, { ok, stopped = false, stats } = {}) {
 
 // ---------- messages typed by the user (panel or keybind menu) ----------
 
-// `interrupt`: the panel sent this while the agent works on its chat's request, which stops first.
+// `interrupt`: the panel sent this while the agent works on its chat's request. BeeDazzle AI and an own key get it at
+// once, in the middle of their work (inbox.js); an agent in the app stops first.
 // `from`: where it was typed (the panel, Advanced settings or the keybind menu), for analytics.
 async function sendChat(text, tab, interrupt = false, from = 'panel') {
   const mods = (await modsFor(tab)).map(modSummary);
@@ -382,18 +633,28 @@ async function sendChat(text, tab, interrupt = false, from = 'panel') {
   // is working stops it first. A closed app is started first.
   if (s.mode === 'companion') {
     if (!status.connected) await openApp();
-    const chat = await chatFor(host);
-    if (interrupt) await stopRun(chat);
-    await editLog((log) => log.push({ id: `user-${Date.now()}`, type: 'user', text, ...(host ? { host } : {}) }), chat);
+    const chat = await chatFor(host), was = interrupt ? asks.get(chat)?.text : '', entry = userEntry(text, host, interrupt);
+    apiRuns.get(chat)?.next.push(entry.id);
+    await forgetWanted(chat);
+    await editLog((log) => log.push(entry), chat);
     lastAskTab = tab.id;
-    const a = (status.agents || []).find((x) => x.name === status.agent);
-    const sent = await companionChat(text, tab, chat);
-    runStarted(chat, { via: 'app', from, agent: status.agent, model: a?.model || a?.models?.[0]?.id, effort: a?.effort, attachments: 0, interrupted: interrupt });
-    return sent;
+    if (interrupt) await stopRun(chat, true).catch((e) => { replacing.delete(chat); throw e; });
+    const said = was ? `This came while you were busy with “${was}”: carry on with that, and where this differs, this counts.\n\n${text}` : text;
+    return appAsk(was ? `${was}\n\n${text}` : text, tab, chat, from, said, interrupt).finally(() => replacing.delete(chat));
+  }
+  // BeeDazzle AI needs only the sign-in: that comes first, and then the request goes out by itself.
+  if (s.mode === 'api') {
+    const { provider, key } = apiSettings(await chrome.storage.local.get(API_SETTING_KEYS));
+    if (provider === 'beedazzle' && !key) {
+      await accountLink({ from, tab, then: { text, tabId: tab.id, host, from } });
+      return { ok: true, signIn: true };
+    }
   }
   const chat = await startRun(host);
+  if (s.mode === 'api' && apiRuns.has(chat)) return apiAdd(text, tab, chat, from, host);
   if (interrupt) await stopRun(chat);
-  await editLog((log) => log.push({ id: `user-${Date.now()}`, type: 'user', text, ...(host ? { host } : {}) }));
+  await forgetWanted(chat);
+  await editLog((log) => log.push(userEntry(text, host)));
   lastAskTab = tab.id;
   if (s.mode === 'cloud') {
     if (!ws || ws.readyState !== 1) throw new Error(status.linked ? 'Not connected to BeeDazzle right now. It reconnects on its own; try again in a moment.' : 'Link this browser to your BeeDazzle account in Advanced settings first.');
@@ -407,14 +668,74 @@ async function sendChat(text, tab, interrupt = false, from = 'panel') {
     runStarted('local', { via: 'local', from, attachments: 0 });
     return { ok: true, agentListening: !!(await res.json()).agentListening };
   }
-  apiAsk(text, tab, chat, from).catch((e) => {
-    runFinished('api', { ok: false });
-    if (e?.name === 'AbortError' || e instanceof Anthropic.APIUserAbortError) return showReply('Request cancelled.', true, chat);
+  apiStart(text, tab, chat, from);
+  return { ok: true, agentListening: true };
+}
+
+// What someone wrote, for a chat's log. `joined`: while the request before it was still being worked on.
+let entries = 0;
+const userEntry = (text, host, joined = false) => ({ id: `user-${Date.now()}-${++entries}`, type: 'user', text, ...(host ? { host } : {}), ...(joined ? { joined: true } : {}) });
+
+// A message for a request that runs here: it goes straight in. One that comes just as the request ends isn't lost: it
+// waits for that and becomes a request of its own.
+async function apiAdd(text, tab, chat, from, host) {
+  const entry = userEntry(text, host, true), run = apiRuns.get(chat);
+  let joined = join(run, entry, chat);
+  await forgetWanted(chat);
+  await editLog((log) => log.push(entry), chat);
+  lastAskTab = tab.id;
+  for (let last = run; !joined && last; last = apiRuns.get(chat)) {
+    await last.over;
+    if (apiRuns.has(chat)) joined = join(apiRuns.get(chat), entry, chat);
+  }
+  if (!joined) apiStart(text, tab, chat, from);
+  return { ok: true, agentListening: true };
+}
+function join(run, { id, text }, chat) {
+  if (run.stop.signal.aborted || !run.inbox.add(text)) {
+    run.next.push(id);
+    return false;
+  }
+  run.later.push(id);
+  run.ask.text += `\n\n${text}`;
+  const counted = runs.get(chat);
+  if (counted) counted.added = (counted.added ?? 0) + 1;
+  workEvent(chat, { type: 'message' }, true);
+  return true;
+}
+
+// A request to the app, which answers in its chat (startCompanion). `said`: the words it gets, when they aren't the person's own.
+async function appAsk(text, tab, chat, from, said = text, interrupted = false) {
+  asks.set(chat, { text, tab, from });
+  const a = (status.agents || []).find((x) => x.name === status.agent);
+  if (!appWork.has(chat)) beginWork(chat, 'thinking');
+  appWork.set(chat, Date.now() + 10000);
+  const sent = await companionChat(said, tab, chat).catch((e) => { asks.delete(chat); endAppWork(chat); throw e; });
+  runStarted(chat, { via: 'app', from, agent: status.agent, model: a?.model || a?.models?.[0]?.id, effort: a?.effort, attachments: 0, interrupted });
+  return sent;
+}
+
+function apiStart(text, tab, chat, from) {
+  const ask = { text, tab, from };
+  asks.set(chat, ask);
+  // `later`: the messages in the log that it hasn't got yet; `next`: those it never gets, since it is ending; `reply`:
+  // the answer as far as it is written.
+  const run = { stop: new AbortController(), started: Date.now(), inbox: new Inbox(), ask, later: [], next: [], reply: '' };
+  apiRuns.set(chat, run);
+  run.over = apiAsk(text, tab, chat, from, run).then(() => { run.inbox.end(); return askedFor(chat, true, ask); }, async (e) => {
+    const waited = run.inbox.end(), stopped = run.stop.signal.aborted;
+    askedFor(chat, false, ask);
+    runFinished(chat, { ok: false, stopped });
+    // A message still waited when it went wrong: once more, with all that was said.
+    if (waited.length && !stopped) return void apiStart(ask.text, tab, chat, from);
+    if (stopped || e?.name === 'AbortError' || e instanceof Anthropic.APIUserAbortError) {
+      if (run.reply.trim()) await showReply(run.reply.trim(), false, chat, undefined, [...run.later, ...run.next]);
+      return showReply('Request cancelled.', true, chat, undefined, run.next);
+    }
     track('error', { type: 'provider', message: providerErrorText(e) ?? 'API error' });
     const action = errorAction(e);
     return showReply(providerErrorText(e) ?? `API error: ${e?.message || e}`, !!action, chat, action);
   });
-  return { ok: true, agentListening: true };
 }
 
 // Starts the BeeDazzle app (paired with this browser) and waits until it reports in with its agents.
@@ -447,9 +768,15 @@ function toolDetail(input = {}) {
 
 // Stops the request the agent is working on and waits until it has: the note that it stopped lands
 // in its chat before the next message does. The request may be another model's than the one picked now.
-async function stopRun(chat) {
+// `replace`: a message takes its place, so the card stays and nothing says that it stopped.
+const replacing = new Set();
+async function stopRun(chat, replace = false) {
   const run = (status.runs || []).find((r) => r.chat === chat);
   if (!run) return;
+  if (replace && run.via !== 'api') {
+    replacing.add(chat);
+    workEvent(chat, { type: 'message' }, true);
+  }
   if (run.via === 'api') apiRuns.get(chat)?.stop.abort();
   else await companionFetch('/ext/cancel', { chat });
   for (let i = 0; i < 75 && (status.runs || []).some((r) => r.chat === chat); i++) await new Promise((r) => setTimeout(r, 200));
@@ -458,31 +785,41 @@ async function stopRun(chat) {
 
 // API mode from the panel and the keybind menu: one self-contained turn with the chosen provider. While it
 // works, its chat shows as a run (as the app's do), which the panel can stop.
-const apiRuns = new Map(); // chat -> { stop, started }
+const apiRuns = new Map(); // chat -> { stop, started, … } (apiStart)
 // Picking another model stops nothing, so requests here and in the app can run side by side: the panel gets
 // both, with who runs each. (undefined: an app from before chats ran on their own.)
 let appRuns = [];
 const allRuns = () => (appRuns || apiRuns.size ? [...(appRuns || []).map((r) => ({ ...r, via: 'app' })), ...[...apiRuns].map(([chat, r]) => ({ chat, started: r.started, via: 'api' }))] : undefined);
 const showRuns = () => setStatus({ runs: allRuns() });
-async function apiAsk(text, tab, chat, from) {
-  const { provider, key, model, api } = apiSettings(await chrome.storage.local.get(API_SETTING_KEYS));
-  if (!key) return showReply(provider === 'beedazzle' ? 'Sign in to BeeDazzle in the panel to use BeeDazzle AI.' : `Add your ${PROVIDERS[provider].name} API key in Advanced settings first.`, false, chat);
-  const run = { stop: new AbortController(), started: Date.now() };
-  apiRuns.set(chat, run);
-  await showRuns();
+async function apiAsk(text, tab, chat, from, run) {
   try {
-    await apiTurn(text, tab, chat, { provider, key, model, api, from, signal: run.stop.signal });
+    await apiWork(text, tab, chat, from, run);
   } finally {
+    // An answer that came without the model (no key, say) takes no messages either.
     if (apiRuns.get(chat) === run) apiRuns.delete(chat);
     await showRuns();
+    if (!apiRuns.has(chat)) endWork(chat);
+  }
+}
+async function apiWork(text, tab, chat, from, run) {
+  const { provider, key, model: chosen, api } = apiSettings(await chrome.storage.local.get(API_SETTING_KEYS));
+  if (!key) return provider === 'beedazzle' ? showReply('Sign in to BeeDazzle first.', true, chat, 'sign-in') : showReply(`Add your ${PROVIDERS[provider].name} API key in Advanced settings first.`, false, chat);
+  beginWork(chat, 'reading', run.started);
+  await showRuns();
+  try {
+    // A model picked earlier may need more than free credits: then it's Auto (usableModel).
+    const model = provider === 'beedazzle' && chosen !== PROVIDERS.beedazzle.fallbackModel ? usableModel(await loadBalance().catch(() => null), chosen) : chosen;
+    run.stop.signal.throwIfAborted();
+    await apiTurn(text, tab, chat, { provider, key, model, api, from, run });
+  } finally {
     // What it cost: the panels show the credits left.
     if (provider === 'beedazzle') loadBalance({ force: true }).catch(() => {});
   }
 }
 
-async function apiTurn(text, tab, chat, { provider, key, model, api, from, signal }) {
+async function apiTurn(text, tab, chat, { provider, key, model, api, from, run }) {
   let tokens = 0;
-  runStarted('api', { via: 'api', from, agent: provider, model, attachments: 0 });
+  runStarted(chat, { via: 'api', from, agent: provider, model, attachments: 0 });
   const mods = (await modsFor(tab)).map(modSummary);
   let page;
   try {
@@ -494,7 +831,7 @@ async function apiTurn(text, tab, chat, { provider, key, model, api, from, signa
   const { chats = [] } = await chrome.storage.local.get('chats');
   const before = earlier(chats.find((c) => c.id === chat)?.log || []);
   const messages = [{ role: 'user', content: `${page}${before.length ? `\n\n<earlier_in_this_chat>\n${before.map((p) => quoted(JSON.stringify(p))).join('\n')}\n</earlier_in_this_chat>` : ''}\n\n<saved_mods_for_this_page>\n${mods.map((m) => quoted(JSON.stringify(m))).join('\n') || 'none'}\n</saved_mods_for_this_page>\n\n<request>\n${text}\n</request>` }];
-  let reply = '';
+  const preview = startPreview(chat, tab);
   await runChat({
     provider,
     Anthropic,
@@ -502,16 +839,29 @@ async function apiTurn(text, tab, chat, { provider, key, model, api, from, signa
     model,
     api,
     messages,
-    signal,
+    inbox: run.inbox,
+    signal: run.stop.signal,
     execTool: (name, input) => handleCall(`api-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, name, input, chat, (n, i) => pinnedTool(n, i, tab)),
     onEvent: (ev) => {
-      if (ev.type === 'text') reply += ev.delta;
-      if (ev.type === 'tool') reply = '';
+      workEvent(chat, ev);
+      preview.event(ev);
+      if (ev.type === 'text') run.reply += ev.delta;
+      if (ev.type === 'tool' || ev.type === 'writing' || ev.type === 'again') run.reply = '';
+      // An answer is whole and the request goes on with a message: it goes in the chat, before that message.
+      if (ev.type === 'answered') {
+        if (run.reply.trim()) showReply(run.reply.trim(), false, chat, undefined, [...run.later, ...run.next]);
+        run.reply = '';
+      }
+      if (ev.type === 'heard') run.later.splice(0, ev.count);
       if (ev.type === 'usage') tokens += ev.tokens;
     },
-  });
-  runFinished('api', { ok: true, stats: tokens ? { tokens } : undefined });
-  if (reply.trim()) await showReply(reply.trim(), false, chat);
+  }).finally(() => preview.end());
+  runFinished(chat, { ok: true, stats: tokens ? { tokens } : undefined });
+  const reply = run.reply.trim();
+  run.reply = '';
+  if (!reply) return;
+  await showReply(reply, false, chat, undefined, run.next);
+  if (!asks.get(chat)?.refused) workEvent(chat, { type: 'done' }, true); // else it waits for Chrome's switch
 }
 
 // ---------- the keybind menu ----------
@@ -553,13 +903,20 @@ function onRequest(msg, sender, reply, menu) {
       cloudConnect();
       localLoop();
       startCompanion();
+      checkScripts();
       return false;
     case 'beedazzle-link':
       return answer(linkStart());
     case 'beedazzle-unlink':
       return answer(unlink());
     case 'beedazzle-account-link':
-      return answer(accountLink());
+      return answer((async () => {
+        const page = sender?.url?.startsWith(chrome.runtime.getURL('')) ? new URL(sender.url).pathname : '';
+        if (page === '/welcome.html' && sender.tab) return accountLink({ from: 'welcome', tab: sender.tab });
+        return accountLink({ from: page === '/sidepanel.html' ? 'advanced settings' : 'panel', tab: await activeTab('focused') });
+      })());
+    case 'beedazzle-show-scripts':
+      return answer(showScripts());
     case 'beedazzle-account-signout':
       return answer(accountSignOut());
     case 'beedazzle-chat':
@@ -632,11 +989,12 @@ async function recordError(msg, sender) {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.mods) syncSoon();
+  if (area === 'local' && changes.mods) switchNeeded().then((needScripts) => needScripts !== !!status.needScripts && setStatus({ needScripts })).catch(() => {});
   if (area === 'local' && changes.mods) forgetGone(changes.mods.oldValue, changes.mods.newValue).catch(() => {});
   if (area === 'local' && (changes.accountToken || changes.cloudToken || changes.cloudApi)) resumeAi();
   if (area === 'local' && (changes.accountToken || changes.cloudToken || changes.cloudApi)) syncSoon(0);
   if (area === 'local' && (changes.accountToken || changes.cloudToken)) refreshAccount().catch(() => {});
-  if (area === 'local' && (changes.brain || changes.cloudToken || changes.cloudApi)) start();
+  if (area === 'local' && (changes.brain || changes.companionToken || changes.cloudToken || changes.cloudApi)) start();
   else if (area === 'local' && (changes.provider || changes.apiKeys || changes.apiKey || changes.accountToken)) settings().then(async (s) => s.mode === 'api' && setStatus(await apiReady()));
 });
 
@@ -645,6 +1003,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 let keptAgents = '';
 async function appStatus({ runs, ...patch }) {
   appRuns = patch.connected ? runs : [];
+  showAppWork();
   if (patch.agents?.length) {
     const appAgents = { agent: patch.agent, agents: patch.agents }, json = JSON.stringify(appAgents);
     if (json !== keptAgents) { keptAgents = json; await chrome.storage.local.set({ appAgents }); }
@@ -653,29 +1012,66 @@ async function appStatus({ runs, ...patch }) {
   await setStatus({ ...(mode === 'companion' ? patch : {}), runs: allRuns() });
 }
 
+// The app's requests get their working screen from here too: from the moment they are sent, or once the app says they run.
+const appWork = new Map(); // chat -> until when it may be missing from the app's list, since it was only just sent
+function showAppWork() {
+  if (!appRuns) return; // an older app doesn't list them: its answer ends one
+  const now = Date.now(), listed = new Set(appRuns.map((r) => r.chat));
+  for (const r of appRuns) {
+    if (!appWork.has(r.chat) && !apiRuns.has(r.chat)) beginWork(r.chat, 'thinking', r.started);
+    appWork.set(r.chat, 0);
+  }
+  // Off the list: its answer comes right behind, and ends it.
+  for (const [chat, until] of appWork) {
+    if (listed.has(chat)) continue;
+    const due = until || now + 3000;
+    appWork.set(chat, due);
+    setTimeout(() => { if (appWork.get(chat) === due) endAppWork(chat); }, due - now);
+  }
+}
+function endAppWork(chat) {
+  if (appWork.delete(chat) && !apiRuns.has(chat)) endWork(chat);
+}
+
 function startCompanion() {
   // Each tool call goes to its request's chat, with what it was given and, if it failed, why.
-  const reply = (text, error, chat, stats) => {
+  const reply = async (text, error, chat, stats) => {
+    // Stopped for a message that takes its place: the card goes on with that.
+    if (error && text === 'Request cancelled.' && replacing.has(chat)) return runFinished(chat, { ok: false, stopped: true, stats });
     runFinished(chat, { ok: !error, stopped: text === 'Request cancelled.', stats });
-    return showReply(text, error, chat);
+    await showReply(text, error, chat);
+    if (!error && !asks.get(chat)?.refused) workEvent(chat, { type: 'done' }, true);
+    endAppWork(chat);
+    await askedFor(chat, !error);
   };
-  return companionLoop({ status: appStatus, reply, tool: (c, r) => (runStep(String(c.target?.memory || '').replace(/^chat:/, '')), editLog((log) => log.push({
-    id: c.id, type: 'tool', text: describeTool(c.name, c.input), state: r.isError ? 'error' : 'done',
-    ...(toolDetail(c.input) ? { detail: toolDetail(c.input) } : {}), ...(r.isError ? { error: String(r.content ?? '').slice(0, 400) } : {}),
-  }), String(c.target?.memory || '').replace(/^chat:/, '') || undefined)) });
+  const tool = async (c, result) => {
+    const chat = String(c.target?.memory || '').replace(/^chat:/, '');
+    const waits = needsSwitch(chat, result), r = heard(chat, c.name, result);
+    runStep(chat);
+    workEvent(chat, { type: 'tool_result', name: c.name, isError: !!r.isError });
+    await editLog((log) => log.push({
+      id: c.id, type: 'tool', tool: c.name, text: describeTool(c.name, c.input), state: waits ? 'waits' : r.isError ? 'error' : 'done',
+      ...(toolDetail(c.input) ? { detail: toolDetail(c.input) } : {}), ...(r.isError && !waits ? { error: String(r.content ?? '').slice(0, 400) } : {}),
+    }), chat || undefined);
+    return r;
+  };
+  const before = (c) => workEvent(String(c.target?.memory || '').replace(/^chat:/, ''), { type: 'tool', name: c.name, input: c.input }, true);
+  return companionLoop({ status: appStatus, reply, tool, before });
 }
 
 async function start() {
   flushAnalytics();
   syncChanges();
   refreshAccount().catch(() => {});
+  checkScripts();
+  waitForSignIn();
   const s = await settings();
   // Something else was picked to answer: what is known about the last one goes at once. (The app says
   // right away whether it's running; the others report in by themselves.)
   const changed = !!status.mode && status.mode !== s.mode;
   const ready = s.mode === 'api' ? await apiReady() : changed && s.mode === 'companion' ? await appReady() : {};
   if ((await settings()).mode !== s.mode) return; // picked again meanwhile, which starts this again
-  await setStatus({ mode: s.mode, linked: !!s.token, ...(changed ? { connected: false, agentListening: false, busy: false, notice: null, runs: allRuns() } : {}), ...ready });
+  await setStatus({ mode: s.mode, linked: !!s.token, needScripts: await switchNeeded(), ...(changed ? { connected: false, agentListening: false, busy: false, notice: null, runs: allRuns() } : {}), ...ready });
   if (s.mode === 'cloud') return cloudConnect();
   ws?.close(1000, 'mode changed');
   if (s.mode === 'companion') startCompanion();
@@ -700,16 +1096,17 @@ chrome.alarms.onAlarm.addListener(start);
 chrome.runtime.onStartup.addListener(start);
 chrome.windows.onFocusChanged?.addListener((id) => { if (id !== chrome.windows.WINDOW_ID_NONE) syncIfStale(); });
 chrome.runtime.onInstalled.addListener(start);
-// First install: open the setup checklist (welcome.html), which finds the app and pairs with it by itself.
+// First install: back to the mod's page somebody came from, or welcome.html, to sign in and pick a first change.
 chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
   if (reason === 'update' && previousVersion !== VERSION) track('extension_updated', { reason, previous_version: previousVersion });
   if (reason !== 'install') return;
   track('extension_installed', { reason });
-  chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
+  if (!(await backToMod())) chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
 });
 // The mod hub (hub.js): installs asked for by beedazzle.app, update checks, "Share publicly". Started
 // last, so its message listener comes after the one above.
-startHub();
+startHub({ showScripts });
+clearOldPreviews().catch(() => {});
 // What pages get: their changes' CSS, and nothing else of what is stored (pages.js).
 startPages();
 start();

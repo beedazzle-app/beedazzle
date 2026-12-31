@@ -187,6 +187,37 @@ async function shellFixture(extra = {}, dir = null, env = {}) {
   return { shell, calls, companion, dataDir, spawnArgs: () => spawnArgs };
 }
 
+test('a message sent while a chat works goes into that work, and answers in the middle land before what they don’t answer', async () => {
+  const { shell, companion } = await shellFixture();
+  try {
+    companion.emit({ type: 'installed-status', apps: [{ app: 'discord', status: 'ready', enabled: true, mods: [] }] }); await tick();
+    const lines = []; shell.subscribe(l => lines.push(JSON.parse(l)));
+    const asks = () => companion.sent.filter(m => m.type === 'ask'), done = m => companion.emit({ type: 'request-result', id: m.requestID });
+    const first = shell.command({ type: 'ask', app: 'discord', text: 'Pink' }); await tick(); done(asks()[0]); const { chat } = await first;
+    const work = { phase: 'making', part: 'js', name: 'Pink\nDiscord', title: 'x'.repeat(500), cells: ['#ffc0cb', 'url(https://example.com/x)', 'red;}'], thought: 300, count: 3, steps: 1, said: 0, saves: 0, started: 5, extra: 'no' };
+    companion.emit({ type: 'status', runs: [{ id: 'r1', target: 'discord:installed', started: 5, progress: { text: 'Working', steps: [], work } }] }); await tick();
+    const clean = shell.view().runs[0].work; assert.deepEqual([clean.name, clean.title.length, clean.cells, clean.extra], ['Pink Discord', 160, ['#ffc0cb', '#ffd739', '#ffd739'], undefined]);
+    // Only what the run does: a short line for the windows, not all of the state.
+    lines.length = 0; companion.emit({ type: 'work', id: 'r1', work: { ...work, phase: 'writing', answer: 'It is', answerAt: 6 } }); companion.emit({ type: 'work', id: 'r1', work: { phase: 'nonsense' } }); companion.emit({ type: 'work', id: 'other', work }); await tick();
+    assert.deepEqual(lines.map(l => [l.type, l.id, l.work.phase, l.work.answer]), [['work', 'r1', 'writing', 'It is']]); assert.equal(shell.view().runs[0].work.answer, 'It is');
+    const second = shell.command({ type: 'ask', app: 'discord', chat, text: 'Blue instead' }); await tick(); done(asks()[1]); await second;
+    const said = shell.chatIn('discord', chat).messages; assert.deepEqual([asks()[1].into, asks()[1].message, asks()[1].chat], [true, said[1].id, chat]); assert.deepEqual(said.map(m => m.text), ['Pink', 'Blue instead']);
+    companion.emit({ type: 'answer', target: 'discord:installed', chat, text: 'It is pink.', steps: [{ what: 'Saved it', ok: true, ms: 5, at: 1 }], before: [said[1].id] }); await tick();
+    const roles = () => shell.chatIn('discord', chat).messages.map(m => m.text || m.role);
+    assert.deepEqual(roles(), ['Pink', 'work', 'It is pink.', 'Blue instead']); assert.equal(shell.view().runs.length, 1);
+    // Another chat of the app is told to wait, as before.
+    const page = '00000000-0000-4000-8000-000000000001', other = (await shell.command({ type: 'new-chat', app: 'discord', page })).chat; await assert.rejects(shell.command({ type: 'ask', app: 'discord', chat: other, text: 'x' }), /still working/);
+    // The run ended just before the message came: it is a request of its own, shown at work and answered in its chat.
+    const third = shell.command({ type: 'ask', app: 'discord', chat, text: 'Rounder' }); await tick();
+    companion.emit({ type: 'reply', target: 'discord:installed', text: 'Now blue.' }); companion.emit({ type: 'status', runs: [] }); await tick(); assert.equal(shell.view().runs.length, 0);
+    companion.emit({ type: 'fresh', target: 'discord:installed', chat }); await tick(); assert.deepEqual(shell.view().runs.map(r => r.chat), [chat]); done(asks()[2]); await third;
+    companion.emit({ type: 'reply', target: 'discord:installed', text: 'Rounder now.' }); await tick(); assert.equal(roles().at(-1), 'Rounder now.'); assert.equal(shell.view().runs.length, 0);
+    // Two messages before one answer are one request in what the agent is told of the chat.
+    const last = shell.command({ type: 'ask', app: 'discord', chat, text: 'More' }); await tick(); assert.equal(asks()[3].into, undefined);
+    assert.deepEqual(asks()[3].history.map(h => h.request)[0], 'Pink'); assert(asks()[3].history.some(h => h.request.includes('Rounder'))); done(asks()[3]); await last;
+  } finally { await shell.stop?.(); }
+});
+
 test('the shell starts the companion with agent folders on PATH and answers host requests through the adapter', async () => {
   const { shell, calls, companion, dataDir, spawnArgs } = await shellFixture();
   try {
@@ -412,6 +443,40 @@ test('every app on the computer is listed: web-built ones can be changed, browse
   } finally { await fs.rm(dataDir, { recursive: true, force: true }); }
 });
 
+test('an app that is closed is opened, not restarted, and one that turns out to be open says Restart', async () => {
+  let running = false;
+  const { shell, companion, dataDir } = await shellFixture({ listApps: async () => LISTED.map(a => a.id === 'app:slack' ? { ...a, running } : a) });
+  const slack = () => { const { state, closed, note } = shell.view().apps.find(a => a.id === 'app:slack'); return { state, closed, note }; };
+  const CLOSED = { state: 'enable', closed: true, note: 'Not open' }, OPEN = { state: 'enable', closed: undefined, note: 'Needs a restart' };
+  try {
+    companion.emit({ type: 'status', agents: [], busy: false }); await tick();
+    assert.deepEqual(slack(), CLOSED);
+    // Opened meanwhile: seen when its page is shown.
+    running = true;
+    const { chat } = await shell.command({ type: 'new-chat', app: 'app:slack', page: 'page-0000-0000-0000' });
+    await shell.command({ type: 'view-chat', app: 'app:slack', chat }); await tick();
+    assert.deepEqual(slack(), OPEN);
+    running = null; // couldn't tell: a restart is said before it happens
+    await shell.command({ type: 'view-chat', app: 'app:slack', chat }); await tick();
+    assert.deepEqual(slack(), OPEN);
+    running = false;
+    await shell.command({ type: 'view-chat', app: 'app:slack', chat }); await tick();
+    assert.deepEqual(slack(), CLOSED);
+    await shell.command({ type: 'enable-app', app: 'app:slack', closed: true });
+    assert.deepEqual(companion.sent.findLast(m => m.type === 'enable-app'), { type: 'enable-app', app: 'app:slack', name: 'Slack', closed: true });
+    // While it opens it isn't "restarting" either.
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'connecting', enabled: true, opening: true, mods: [] }] }); await tick();
+    assert.deepEqual(slack(), { state: 'connecting', closed: true, note: 'Connecting…' });
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'connecting', enabled: true, opening: false, mods: [] }] }); await tick();
+    assert.equal(slack().closed, undefined);
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'disabled', enabled: false, mods: [] }] }); await tick();
+    // Opened between the look and the click: the companion leaves it open and says so.
+    companion.emit({ type: 'app-open', app: 'app:slack' }); await tick();
+    assert.deepEqual(slack(), OPEN);
+    assert.equal(shell.view().error, 'Slack is open now. Click Restart Slack to change it.');
+  } finally { await fs.rm(dataDir, { recursive: true, force: true }); }
+});
+
 test('a request: the chosen model goes along, progress shows as working, the answer and its changes join the conversation', async () => {
   const { shell, companion, dataDir } = await shellFixture({ listApps: async () => LISTED });
   try {
@@ -438,7 +503,8 @@ test('a request: the chosen model goes along, progress shows as working, the ans
     assert.deepEqual(shell.view().runs[0].handoff, { agent: 'Claude Code', model: 'Opus 5.5', effort: 'High' });
     assert.equal(shell.view().runs[1].handoff, undefined);
     assert.deepEqual(shell.view().runs[0].steps, [{ what: 'Looked for things on Slack’s screen', detail: '.huddle', ok: true, ms: 40 }, { what: 'Looked inside Slack', ok: null, ms: 0 }]);
-    // The saved change can land before the answer; it still shows after it.
+    // The saved change can land before the answer; it still shows after it. One that is removed again meanwhile doesn't.
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'ready', enabled: true, changes: 1, mods: [{ id: 'm0', name: 'Old', updatedAt: 1 }, { id: 'm2', name: 'First try', updatedAt: 4 }] }] });
     companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'ready', enabled: true, changes: 1, mods: [{ id: 'm0', name: 'Old', updatedAt: 1 }, { id: 'm1', name: 'Hide Huddles', description: 'The headphones button', updatedAt: 5 }] }] });
     companion.emit({ type: 'reply', target: 'app:slack', text: 'Hidden.', steps: [step, { what: 'Looked inside Slack', ok: false, error: 'Window reloading', ms: 9 }] });
     companion.emit({ type: 'status', agents: [{ name: 'claude', installed: true, ready: true }], selectedAgent: 'claude', busy: false });
@@ -527,7 +593,7 @@ test('Another app: a request naming an app goes to it, and one naming no app get
     assert.match(said(shell, '__another').at(-1).text, /isn’t built on web technology/);
     await shell.command({ type: 'ask', app: '__another', text: 'Slack, hide the sidebar' });
     assert.equal(shell.view().focus.app, 'app:slack');
-    assert.match(said(shell, 'app:slack').at(-1).text, /Click Restart Slack/);
+    assert.equal(said(shell, 'app:slack').at(-1).text, 'Click Open Slack, then send this again.', 'it isn’t open, so there is nothing to restart');
     const pending = shell.command({ type: 'ask', app: '__another', text: 'Make discord calmer' }); await tick();
     assert.equal(shell.view().focus.app, 'discord');
     const ask = companion.sent.find(m => m.type === 'ask');
@@ -831,4 +897,43 @@ test('the window buttons come after the app in the page, so the header drag area
   assert.ok(app > 0 && controls > app, 'window-controls must follow #app');
   const css = await fs.readFile(new URL('../desktop/host/ui/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.window-controls[^{]*\{[^}]*app-region: no-drag/);
+});
+
+test('BeeDazzle AI in the shell: the sign-in is only announced, a refused one signs out, refusals keep their button, credits stay out of the ledger', async () => {
+  const token = 'bd_desktop_' + 'Q7'.repeat(16), dir = await tmp();
+  await fs.writeFile(path.join(dir, 'account.json'), JSON.stringify({ token }));
+  const { shell, companion, calls, dataDir } = await shellFixture({ listApps: async () => LISTED }, dir, { BEEDAZZLE_API: 'http://127.0.0.1:9' });
+  const status = (more = {}) => companion.emit({ type: 'status', agents: [{ name: 'claude', installed: false, ready: false }, { name: 'beedazzle', installed: true, ready: true }], selectedAgent: 'beedazzle', busy: false, ownAgent: false,
+    credits: { text: '$1.96 left', out: false, plans: true, ownKey: false, low: true, token }, cloudModels: [{ id: 'claude-auto', label: 'Auto' }], ...more });
+  try {
+    assert.equal(shell.view().account.signedIn, true);
+    companion.emit({ type: 'installed-status', apps: [{ app: 'app:slack', status: 'ready', enabled: true, changes: 0, mods: [] }] });
+    status(); await tick();
+    const cloud = () => shell.view().agents.find(a => a.name === 'beedazzle');
+    assert.deepEqual(cloud().models.map(m => m.label), ['Auto']); assert.equal(shell.view().selectedAgent, 'beedazzle');
+    assert.deepEqual(shell.view().credits, { text: '$1.96 left', out: false, low: true, plans: true, ownKey: false });
+    await assert.rejects(shell.command({ type: 'cloud-model', model: 'claude-opus-5-5' }), /Unknown model/);
+    status({ cloudModels: [{ id: 'claude-auto', label: 'Auto' }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }] }); await tick();
+    await shell.command({ type: 'cloud-model', model: 'claude-opus-5-5' });
+    assert.equal(shell.view().selectedModel.beedazzle, 'claude-opus-5-5');
+    // Back on free credits: a model chosen earlier is Auto again.
+    status(); await tick();
+    assert.equal(shell.view().selectedModel.beedazzle, 'claude-auto');
+    const before = JSON.stringify(shell.spend), pending = shell.command({ type: 'ask', app: 'app:slack', text: 'Hide huddles' }); await tick();
+    const ask = companion.sent.find(m => m.type === 'ask');
+    assert.deepEqual([ask.agent, ask.model], ['beedazzle', 'claude-auto']);
+    assert.deepEqual(shell.view().runs[0].handoff, { agent: 'BeeDazzle AI' });
+    companion.emit({ type: 'request-result', id: ask.requestID }); await pending;
+    companion.emit({ type: 'reply', target: 'app:slack', text: 'Your free credits are used up.', error: true, action: 'add-key', steps: [{ what: 'Looked at Slack', ok: true, ms: 4 }], usage: { tokens: 900, usd: 0.001 } }); await tick();
+    const last = said(shell, 'app:slack');
+    assert.deepEqual([last.at(-1).role, last.at(-1).text, last.at(-1).action], ['error', 'Your free credits are used up.', 'add-key']);
+    assert.deepEqual(last.find(m => m.role === 'work').usage, { tokens: 900, usd: 0.001, credits: true });
+    assert.equal(JSON.stringify(shell.spend), before);
+    await shell.command({ type: 'open-add-key' }); await shell.command({ type: 'open-plans' });
+    assert.deepEqual(calls.filter(c => c[0] === 'openExternal').map(c => new URL(c[1]).pathname + new URL(c[1]).hash), ['/dashboard/usage#keys', '/dashboard/plan']);
+    companion.emit({ type: 'account-refused' }); await tick(); await tick();
+    assert.equal(shell.view().account.signedIn, false); assert.match(shell.view().account.message, /Sign in again/);
+    assert.deepEqual(companion.sent.filter(m => m.type === 'account'), [{ type: 'account' }]);
+    assert(!JSON.stringify(shell.view()).includes(token)); assert(!JSON.stringify(companion.sent).includes(token)); assert(!JSON.stringify(shell.chats).includes(token));
+  } finally { await fs.rm(dataDir, { recursive: true, force: true }); }
 });

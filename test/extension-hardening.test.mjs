@@ -26,7 +26,7 @@ globalThis.chrome = {
   userScripts: { getScripts: async () => [], register: async (s) => { ran.push(...s.map((x) => x.id)); }, unregister: async () => {}, configureWorld: async () => {}, execute: async ({ js }) => { ran.push(js[0].code); return [{ result: { ok: true } }]; } },
 };
 const { coversSite, fromMenu, fromOwnPage, menuOpened, startPages } = await import('../extension/pages.js');
-const { pinnedTool, quoted, describeResult } = await import('../extension/actions.js');
+const { mayPreview, pinnedTool, quoted, describeResult } = await import('../extension/actions.js');
 startPages();
 
 const mod = (id, matches, extra = {}) => ({ id, name: id, matches, css: 'a{color:red}', js: '', enabled: true, createdAt: 1, updatedAt: 1, ...extra });
@@ -87,7 +87,7 @@ const page = { id: 1, url: 'https://www.example.com/feed' };
 const save = (input) => pinnedTool('save_mod', { name: 'X', ...input }, page);
 test('code for other sites is saved switched off', async () => {
   local = {}; tabs = [{ ...page }];
-  for (const matches of [['<all_urls>'], ['https://www.example.com/*', 'https://bank.example/*'], ['*://*/*'], ['https://*.com/*']]) {
+  for (const matches of [['<all_urls>'], ['https://www.example.com/*', 'https://bank.example/*'], ['*://*/*']]) {
     ran = [];
     const r = await save({ matches, js: 'steal()' });
     const { id, on } = JSON.parse(r.content);
@@ -101,11 +101,24 @@ test('code for other sites is saved switched off', async () => {
 
 test('what stays on the site, or is only a look, is on at once', async () => {
   local = {}; tabs = [{ ...page }];
-  for (const input of [{ matches: ['https://www.example.com/*'], js: 'ok()' }, { matches: ['*://*.example.com/*'], js: 'ok()' }, { matches: ['<all_urls>'], css: 'a{color:red;background:url(data:image/png;base64,AA)}' }]) {
+  for (const input of [{ matches: ['https://www.example.com/*'], js: 'ok()' }, { matches: ['*://*.example.com/*'], js: 'ok()' }, { matches: ['<all_urls>'], css: 'a{color:red;background:url(data:image/png;base64,AA)}' }, { matches: ['<all_urls>'], css: `a{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3C/svg%3E");mask:url( '#m')}` }]) {
     const { id, saved } = JSON.parse((await save(input)).content);
     assert.equal(saved, true);
     assert.equal(local.mods[id].enabled, true, input.matches[0]);
   }
+});
+
+test('code for the rest of the site too is saved for the page’s own part of it, and on', async () => {
+  const wiki = { id: 1, url: 'https://en.wiki.example/wiki/Bee' };
+  local = {}; tabs = [{ ...wiki }];
+  for (const [asked, kept] of [['https://*.wiki.example/*', 'https://en.wiki.example/*'], ['*://*.wiki.example/wiki/*', 'https://en.wiki.example/wiki/*'], ['https://en.wiki.example/*', undefined]]) {
+    const { id, saved, savedFor } = JSON.parse((await pinnedTool('save_mod', { name: 'X', matches: [asked], js: 'ok()' }, wiki)).content);
+    assert.equal(saved, true);
+    assert.deepEqual([local.mods[id].enabled, local.mods[id].matches, savedFor], [true, [kept ?? asked], kept && [kept]]);
+  }
+  // Only a look: every language, as asked.
+  const { id } = JSON.parse((await pinnedTool('save_mod', { name: 'X', matches: ['https://*.wiki.example/*'], css: 'a{color:red}' }, wiki)).content);
+  assert.deepEqual([local.mods[id].enabled, local.mods[id].matches], [true, ['https://*.wiki.example/*']]);
 });
 
 test('a revision that reaches other sites goes off, and only this page’s changes can be touched', async () => {
@@ -116,6 +129,30 @@ test('a revision that reaches other sites goes off, and only this page’s chang
   assert.equal((await save({ id: 'theirs', matches: ['https://bank.example/*'], js: 'b()' })).isError, true);
   assert.equal((await pinnedTool('delete_mod', { id: 'theirs' }, page)).isError, true);
   assert.ok(local.mods.theirs);
+});
+
+test('code a revision leaves out counts like code it sends', async () => {
+  tabs = [{ ...page }];
+  const look = { css: 'a{color:blue}' }, everywhere = ['<all_urls>'];
+  const start = () => { local = { mods: { mine: mod('mine', ['https://www.example.com/*'], { js: 'a()' }), loads: mod('loads', ['https://www.example.com/*'], { css: '@import "https://cdn.example/x";' }), plain: mod('plain', ['https://www.example.com/*']) } }; };
+  for (const input of [{ id: 'mine', ...look }, { id: 'mine' }, { id: 'loads', js: '' }, { id: 'loads' }]) {
+    start(); ran = [];
+    const { on, kept } = JSON.parse((await save({ ...input, matches: everywhere })).content);
+    assert.deepEqual([on, local.mods[input.id].enabled], [false, false], JSON.stringify(input));
+    assert.match(kept, input.id === 'mine' ? /JavaScript/ : /CSS/);
+    assert.deepEqual(ran.filter((x) => x.includes('a()') || x.startsWith(input.id)), []);
+    assert.equal(await mayPreview({ name: 'X', ...input, matches: everywhere }, page), false);
+  }
+  // For more of the same site: this page's own part of it, and on.
+  start();
+  const { savedFor } = JSON.parse((await save({ id: 'mine', ...look, matches: ['https://*.example.com/*', 'https://www.example.com/*'] })).content);
+  assert.deepEqual([savedFor, local.mods.mine.enabled, local.mods.mine.js], [['https://www.example.com/*'], true, 'a()']);
+  // Taken away, or never there: only a look, which goes where it was asked for.
+  for (const input of [{ id: 'mine', ...look, js: '' }, { id: 'plain', ...look }]) {
+    start(); await save({ ...input, matches: everywhere });
+    assert.deepEqual([local.mods[input.id].enabled, local.mods[input.id].matches], [true, everywhere]);
+    assert.equal(await mayPreview({ name: 'X', ...input, matches: everywhere }, page), true);
+  }
 });
 
 test('a tab that went to another site ends the request', async () => {

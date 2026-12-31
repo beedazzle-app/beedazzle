@@ -42,6 +42,47 @@ test('failed immediate application rolls a saved CSS revision back',async()=>{
   const result=await actions.saveMod({id,name:'Paper',matches:['https://example.com/*'],css:'body{color:blue}'},tab);
   assert(result.isError);assert.deepEqual(storage.mods,before);assert.equal(storage.modHistory.length,1);
 });
+// A save of an existing change: what it leaves out stays, "" takes it away, and Undo takes back that one save.
+const site={name:'Paper',matches:['https://example.com/*']},whole={...site,description:'Ivory pages',css:'body{color:red}',js:'glow()'};
+const scripts=()=>{chrome.userScripts={getScripts:async()=>[],register:async()=>{},unregister:async()=>{},configureWorld:async()=>{},execute:async()=>[{result:{ok:true}}]};};
+for(const [what,sent,left,kept] of [
+  ['js left out',{css:'body{color:blue}'},{css:'body{color:blue}',js:'glow()'},'Kept its JavaScript, which you left out. Send js: "" to remove it.'],
+  ['js empty',{css:'body{color:blue}',js:''},{css:'body{color:blue}',js:''}],
+  ['js empty and css left out',{js:''},{css:'body{color:red}',js:''},'Kept its CSS, which you left out. Send css: "" to remove it.'],
+  ['css left out',{js:'dim()'},{css:'body{color:red}',js:'dim()'},'Kept its CSS, which you left out. Send css: "" to remove it.'],
+  ['css empty',{css:'',js:'dim()'},{css:'',js:'dim()'}],
+  ['css empty and js left out',{css:''},{css:'',js:'glow()'},'Kept its JavaScript, which you left out. Send js: "" to remove it.'],
+  ['both given',{css:'a{}',js:'dim()'},{css:'a{}',js:'dim()'}],
+  ['both left out',{name:'Ivory'},{css:'body{color:red}',js:'glow()',name:'Ivory'},'Kept its CSS and JavaScript, which you left out. Send css: "" or js: "" to remove it.'],
+  ['null, as some models leave out',{css:'a{}',js:null,description:null},{css:'a{}',js:'glow()'},'Kept its JavaScript, which you left out. Send js: "" to remove it.'],
+]) for(const [who,save] of [
+  ['an agent',(input)=>actions.execTool('save_mod',input,tab)],
+  ['a cloud model',(input)=>actions.pinnedTool('save_mod',input,tab)],
+  ['the BeeDazzle app',({matches,...input})=>scopedBrowserCall({name:'save_mod',target:{kind:'browser',tabId:1,origin:'https://example.com'},input})],
+]) test(`a second save by ${who}, ${what}`,async()=>{
+  reset();scripts();const {id}=JSON.parse((await save(whole)).content);const before=structuredClone(storage.mods);
+  const said=await save({...site,id,...sent});assert(!said.isError,said.content);
+  const {name,description,css,js,matches}=storage.mods[id];
+  assert.deepEqual({name,description,css,js,matches},{...whole,...left});assert.equal(JSON.parse(said.content).kept,kept);
+  assert(!(await actions.undoLatest(tab)).isError);assert.deepEqual(storage.mods,before);
+  await actions.undoLatest(tab);assert.deepEqual(storage.mods,{});
+});
+test('a new change without js has none, says nothing of it, and can be undone',async()=>{
+  reset();const said=JSON.parse((await actions.saveMod({...site,css:'a{}'},tab)).content);
+  assert.equal(storage.mods[said.id].js,'');assert(!('kept' in said));
+  await actions.undoLatest(tab);assert.deepEqual(storage.mods,{});
+});
+test('a save can empty the description, but not take the last of the code',async()=>{
+  reset();const {id}=JSON.parse((await actions.saveMod({...site,description:'Ivory pages',css:'a{}'},tab)).content);
+  await actions.saveMod({...site,id,description:'',css:'b{}'},tab);assert.equal(storage.mods[id].description,'');
+  const before=structuredClone(storage.mods);assert((await actions.saveMod({...site,id,css:''},tab)).isError);assert.deepEqual(storage.mods,before);
+});
+test('JavaScript that is kept keeps its AI, and takes it along when it goes',async()=>{
+  reset();scripts();const ai=[{name:'calm',does:'sort',instructions:'Is it calm?',labels:['calm','loud']}],js='askAI("calm", "x").then(paint)';
+  const made=await actions.saveMod({...whole,js,ai},tab);assert(!made.isError,made.content);const {id}=JSON.parse(made.content);const had=storage.mods[id].ai;assert(had?.length);
+  await actions.saveMod({...site,id,css:'a{}'},tab);assert.deepEqual([storage.mods[id].js,storage.mods[id].ai],[js,had]);
+  const gone=await actions.saveMod({...site,id,js:''},tab);assert(!gone.isError,gone.content);assert.deepEqual([storage.mods[id].js,storage.mods[id].ai],['',undefined]);
+});
 test('API-side dispatcher can delete mods and deletion can be undone',async()=>{
   reset();await actions.saveMod({name:'X',matches:['https://example.com/*'],css:'a{}'},tab);
   const id=Object.keys(storage.mods)[0];const result=await actions.execTool('delete_mod',{id},tab);

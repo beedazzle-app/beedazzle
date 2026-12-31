@@ -186,7 +186,8 @@ answered), light and dark. Your own BeeDazzle and its data are never touched.
 
 To look at the pages without building: `node desktop/host/dev/mac-preview.mjs`, then open
 `http://127.0.0.1:8796/start?frame=mac` (the window) or `http://127.0.0.1:8796/start?box` (the box; `--bee paint` for an
-app not turned on, `--bee game` for a Java one) in Safari. Demo data; no traffic lights in a browser.
+app not turned on, `--bee game` for a Java one) in Safari. Demo data; no traffic lights in a browser. The working card's
+states are in the other preview (`preview.mjs --work`, `--play`): the page is the same.
 
 CI: `.github/workflows/mac-window.yml` does all of the above on `macos-15` for every push to `mac-window*` and uploads the
 screenshots as the `mac-window-shots` artifact. Its WebKit (macOS 15) gave the page everything it uses: a secure context,

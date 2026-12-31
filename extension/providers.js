@@ -8,6 +8,8 @@
 // free credits, or with the keys the person added on their dashboard.
 
 import { MODELS as CLAUDE_MODELS, DEFAULT_MODEL as CLAUDE_DEFAULT, SYSTEM_PROMPT, TOOLS, validateToolInput, runTurn as runClaudeTurn } from './agent.js';
+import { Inbox, added, openCall } from './inbox.js';
+import { writer } from './work.js';
 
 export const DEFAULT_API = 'https://api.beedazzle.app';
 
@@ -64,6 +66,15 @@ export const BEEDAZZLE_MODELS = [
   { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'openai' },
 ];
 export const beedazzleModels = (balance) => (Array.isArray(balance?.models) && balance.models.length ? balance.models : BEEDAZZLE_MODELS);
+/**
+ * The BeeDazzle model to use for a saved choice: the choice, or Auto while the server's list leaves it out (free
+ * credits run on Auto alone). The choice stays saved, for when it is on the list again.
+ */
+export function usableModel(balance, chosen = PROVIDERS.beedazzle.fallbackModel) {
+  const list = beedazzleModels(balance);
+  if (!balance?.models?.length || list.some((m) => m.id === chosen)) return chosen;
+  return (list.find((m) => m.auto) || list[0]).id;
+}
 
 /**
  * The chosen provider, its key and model, from stored settings. Before 0.6 there was only a Claude key (`apiKey`, `model`).
@@ -77,9 +88,24 @@ export function apiSettings(s = {}) {
   if (!CLAUDE_MODELS.some((m) => m.id === models.anthropic)) models.anthropic = CLAUDE_DEFAULT;
   const token = s.accountToken || s.cloudToken || '';
   // Someone signed in who hasn't picked a provider or kept a key of their own starts on BeeDazzle's AI.
-  const provider = PROVIDERS[s.provider] ? s.provider : token && !Object.values(keys).some(Boolean) ? 'beedazzle' : 'anthropic';
+  const provider = PROVIDERS[s.provider] ? s.provider : !Object.values(keys).some(Boolean) ? 'beedazzle' : 'anthropic';
   const api = (s.cloudApi || DEFAULT_API).replace(/\/$/, '');
   return { provider, keys, models, key: provider === 'beedazzle' ? token : keys[provider] || '', model: models[provider] || PROVIDERS[provider].fallbackModel, api, token };
+}
+
+/** Who answers: 'companion' (the app), 'cloud' (agents through the account), 'local' (the bridge) or 'api' (BeeDazzle AI, or an own key). */
+export const MODES = ['companion', 'cloud', 'local', 'api'];
+/** The chrome.storage.local keys startMode reads. */
+export const MODE_SETTING_KEYS = ['brain', 'companionToken', 'provider', 'apiKeys', 'apiKey', 'cloudToken'];
+/**
+ * Who answers now. What was picked (`brain`) always counts. Before anyone picked: the app for a browser connected
+ * to it, then a provider or key of their own, then the agents of a linked browser, and BeeDazzle AI for everyone else.
+ */
+export function startMode(s = {}) {
+  if (MODES.includes(s.brain)) return s.brain;
+  if (s.companionToken) return 'companion';
+  if (PROVIDERS[s.provider] || s.apiKey || Object.values(s.apiKeys || {}).some(Boolean)) return 'api';
+  return s.cloudToken ? 'cloud' : 'api';
 }
 
 /** The website that goes with a BeeDazzle server: beedazzle.app for api.beedazzle.app, the development site for a local one. */
@@ -96,6 +122,8 @@ export function webFor(api) {
 export const usageUrl = (api) => `${webFor(api)}/dashboard/usage`;
 /** That page's form for adding a key of their own. */
 export const addKeyUrl = (api) => `${usageUrl(api)}#keys`;
+/** Where people pick a plan or buy credits. */
+export const planUrl = (api) => `${webFor(api)}/dashboard/plan`;
 
 /** A chat is kept in Anthropic's format or in Chat Completions'; switching between them starts a new chat. */
 export const chatFormat = (provider, model) => (provider === 'anthropic' || (provider === 'beedazzle' && /^claude-/.test(model)) ? 'anthropic' : 'compat');
@@ -113,7 +141,7 @@ export class ProviderError extends Error {
 // (in the middle of a stream) and for messages it leaves out.
 const BEEDAZZLE_ERRORS = {
   out_of_credits: [402, 'Your free credits are used up.'],
-  no_credits: [402, 'BeeDazzle AI’s free credits have all been given out.'],
+  no_credits: [402, 'This account has no free credits.'],
   unauthorized: [401, 'BeeDazzle didn’t accept your sign-in. Sign in again.'],
   not_allowed: [403, 'This BeeDazzle account can’t use BeeDazzle AI.'],
   rate_limited: [429, 'Too many requests to BeeDazzle AI. Wait a moment and try again.'],
@@ -121,17 +149,20 @@ const BEEDAZZLE_ERRORS = {
   daily_limit: [503, 'BeeDazzle AI has reached today’s limit. Try again tomorrow, or add your own key.'],
   not_configured: [503, 'BeeDazzle AI isn’t available right now.'],
 };
-const ADD_KEY = ['out_of_credits', 'no_credits', 'daily_limit'];
 
 /**
- * What the panel can offer beside a BeeDazzle error: 'add-key' (credits used up or out of reach: a link to
- * add their own key on the dashboard), 'sign-in' (the sign-in was refused), or null.
+ * What the panel can offer beside a BeeDazzle error: 'add-key' (used up: a plan while paid plans are on, then a key
+ * of their own), 'own-key' (today's limit, which no plan lifts), 'sign-in' (the sign-in was refused), or null.
  */
 export function errorAction(e) {
   if (!(e instanceof ProviderError) || e.provider !== PROVIDERS.beedazzle.name) return null;
-  if (ADD_KEY.includes(e.code) || e.status === 402) return 'add-key';
+  if (e.code === 'daily_limit') return 'own-key';
+  if (['out_of_credits', 'no_credits'].includes(e.code) || e.status === 402) return 'add-key';
   return e.status === 401 ? 'sign-in' : null;
 }
+
+/** The server's words about used-up credits without the addresses that follow them, for where buttons stand beneath. */
+export const creditsSaid = (text) => (/^[^.!?]*\b(used up|no free credits)\b[^.!?]*[.!?](?=\s|$)/.exec(text)?.[0] ?? text);
 
 /** What to tell the user about an error from one of these providers, or null if it isn't one. */
 export function providerErrorText(e) {
@@ -259,12 +290,14 @@ async function readWhole(p, res, onEvent) {
 
 // Reads one streamed Chat Completions response: text as it arrives, and the tool calls once whole.
 async function readStream(p, res, onEvent) {
+  let began = false;
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   let text = '';
   let finish = null;
   const calls = [];
+  const writers = [];
   const take = (line) => {
     // Lines starting ":" are comments (OpenRouter's keep-alives); only "data:" lines carry chunks.
     if (!line.startsWith('data:')) return;
@@ -279,6 +312,7 @@ async function readStream(p, res, onEvent) {
     if (chunk.error) throw errorIn(p, chunk.error, 'error in the stream');
     const choice = chunk.choices?.[0];
     if (!choice) return;
+    if (!began) { began = true; onEvent({ type: 'began' }); }
     const delta = choice.delta || {};
     const piece = textOf(delta.content);
     if (piece) {
@@ -290,7 +324,10 @@ async function readStream(p, res, onEvent) {
       const c = (calls[at] ??= { id: '', name: '', args: '', extra: {} });
       if (tc.id) c.id = tc.id;
       if (tc.function?.name && !c.name) c.name = tc.function.name;
-      c.args += argsOf(tc.function?.arguments);
+      const piece = argsOf(tc.function?.arguments);
+      c.args += piece;
+      if (writers[at]) writers[at].add(piece);
+      else if (c.name) (writers[at] = writer(c.name, onEvent)).add(c.args);
       // Anything else on a call is kept and sent back as it came (Gemini's thought signatures).
       for (const [k, v] of Object.entries(tc)) if (!['index', 'id', 'type', 'function'].includes(k)) c.extra[k] = v;
     }
@@ -307,6 +344,7 @@ async function readStream(p, res, onEvent) {
     }
   }
   if (buffer.trim()) take(buffer.trim());
+  for (const w of writers) w?.end();
   const whole = calls.filter(Boolean);
   whole.forEach((c, i) => {
     if (!c.id) c.id = `call_${Date.now().toString(36)}_${i}`;
@@ -367,13 +405,37 @@ async function request(p, f, { apiKey, model, messages, tools, quirks, signal })
  * Takes and reports the same execTool and onEvent as agent.js's runTurn. `baseURL` replaces the
  * provider's own (BeeDazzle's depends on its server).
  */
-export async function runCompatTurn({ provider, apiKey, model, messages, execTool, onEvent, signal, maxSteps = 15, fetch: f = globalThis.fetch, baseURL }) {
+export async function runCompatTurn({ provider, apiKey, model, messages, execTool, onEvent, signal, maxSteps = 15, fetch: f = globalThis.fetch, baseURL, inbox = new Inbox() }) {
   const p = baseURL ? { ...PROVIDERS[provider], baseURL } : PROVIDERS[provider];
   const tools = compatTools();
   const quirks = quirksFor(provider, model);
-  for (let step = 0; step < maxSteps; step++) {
-    const res = await request(p, f, { apiKey, model, messages, tools, quirks, signal });
-    const { text, calls, finish } = quirks.noStream ? await readWhole(p, res, onEvent) : await readStream(p, res, onEvent);
+  for (let step = 0; ; step++) {
+    const news = await inbox.take(signal);
+    if (news.length) {
+      step = 0;
+      const last = messages.at(-1), words = news.map(added).join('\n\n');
+      if (last?.role === 'user' && typeof last.content === 'string') last.content += `\n\n${words}`;
+      else messages.push({ role: 'user', content: words });
+      onEvent({ type: 'heard', count: news.length });
+    }
+    if (step >= maxSteps) {
+      if (!inbox.close()) continue;
+      return onEvent({ type: 'notice', text: 'Stopped after too many steps. Ask again to continue.' });
+    }
+    const call = openCall(inbox, signal, onEvent);
+    let answer;
+    try {
+      const res = await request(p, f, { apiKey, model, messages, tools, quirks, signal: call.signal });
+      answer = quirks.noStream ? await readWhole(p, res, call.report) : await readStream(p, res, call.report);
+      if (call.dropped()) throw new Error('A message changed this.');
+    } catch (e) {
+      if (!call.dropped()) throw e;
+      onEvent({ type: 'again' });
+      continue;
+    } finally {
+      call.over();
+    }
+    const { text, calls, finish } = answer;
 
     const reply = { role: 'assistant' };
     if (text) reply.content = text;
@@ -384,7 +446,9 @@ export async function runCompatTurn({ provider, apiKey, model, messages, execToo
     if (!calls.length) {
       if (finish === 'content_filter') onEvent({ type: 'notice', text: `${p.name} declined this request.` });
       if (finish === 'length') onEvent({ type: 'notice', text: 'The reply was cut short. Ask again to continue.' });
-      return;
+      if (inbox.close()) return;
+      onEvent({ type: 'answered' });
+      continue;
     }
     for (const c of calls) {
       let input = null;
@@ -394,9 +458,9 @@ export async function runCompatTurn({ provider, apiKey, model, messages, execToo
         // Reported to the model below.
       }
       const problem = input === null ? 'the arguments were not valid JSON' : validateToolInput(c.name, input);
-      const answer = (content) => messages.push({ role: 'tool', tool_call_id: c.id, ...(provider === 'google' ? { name: c.name } : {}), content });
+      const answered = (content) => messages.push({ role: 'tool', tool_call_id: c.id, ...(provider === 'google' ? { name: c.name } : {}), content });
       if (problem) {
-        answer(JSON.stringify({ error: problem, arguments: c.args.slice(0, 2000) }));
+        answered(JSON.stringify({ error: problem, arguments: c.args.slice(0, 2000) }));
         continue;
       }
       onEvent({ type: 'tool', name: c.name, input });
@@ -407,10 +471,9 @@ export async function runCompatTurn({ provider, apiKey, model, messages, execToo
         outcome = { content: `Tool failed: ${e?.message || e}`, isError: true };
       }
       onEvent({ type: 'tool_result', name: c.name, content: outcome.content, isError: !!outcome.isError });
-      answer(outcome.isError ? `Error: ${outcome.content}` : outcome.content);
+      answered(outcome.isError ? `Error: ${outcome.content}` : outcome.content);
     }
   }
-  onEvent({ type: 'notice', text: 'Stopped after too many steps. Ask again to continue.' });
 }
 
 // The SDK's errors from BeeDazzle's server as ProviderErrors, which say what it refused. A request the
@@ -428,16 +491,16 @@ function fromSdk(Anthropic, e) {
  * BeeDazzle's AI takes `api`, its server: Claude goes through its Anthropic-format endpoint, other
  * models through its Chat Completions one. `fetch` is for tests.
  */
-export async function runChat({ provider, Anthropic, apiKey, model, messages, execTool, onEvent, signal, api = DEFAULT_API, fetch }) {
+export async function runChat({ provider, Anthropic, apiKey, model, messages, execTool, onEvent, signal, api = DEFAULT_API, fetch, inbox }) {
   if (provider === 'anthropic') {
-    return runClaudeTurn({ Anthropic, client: new Anthropic({ apiKey, dangerouslyAllowBrowser: true, fetch }), model, messages, execTool, onEvent, signal });
+    return runClaudeTurn({ Anthropic, client: new Anthropic({ apiKey, dangerouslyAllowBrowser: true, fetch }), model, messages, execTool, onEvent, signal, inbox });
   }
   if (provider === 'beedazzle' && chatFormat(provider, model) === 'anthropic') {
     const client = new Anthropic({ apiKey, baseURL: `${api}/v1/ai/anthropic`, dangerouslyAllowBrowser: true, fetch });
-    return runClaudeTurn({ Anthropic, client, model, messages, execTool, onEvent, signal, fallbacks: false }).catch((e) => {
+    return runClaudeTurn({ Anthropic, client, model, messages, execTool, onEvent, signal, inbox, fallbacks: false }).catch((e) => {
       throw fromSdk(Anthropic, e);
     });
   }
   const baseURL = provider === 'beedazzle' ? `${api}/v1/ai/openai/v1` : undefined;
-  return runCompatTurn({ provider, apiKey, model, messages, execTool, onEvent, signal, baseURL, ...(fetch ? { fetch } : {}) });
+  return runCompatTurn({ provider, apiKey, model, messages, execTool, onEvent, signal, inbox, baseURL, ...(fetch ? { fetch } : {}) });
 }

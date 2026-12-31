@@ -20,9 +20,8 @@
     </header>
 
     <section id="banner" class="banner" hidden>
-      <p><strong>One more step.</strong> Chrome needs your OK before BeeDazzle can change pages.
-        On the page that opens, turn on <strong>Allow User Scripts</strong>, then come back here.</p>
-      <button id="open-details" class="primary" type="button">Open BeeDazzle settings in Chrome</button>
+      <p>This change needs <strong>Allow User Scripts</strong>, a switch in Chrome.</p>
+      <button id="open-details" class="primary" type="button">Show me the switch</button>
     </section>
 
     <section id="settings" class="settings" hidden>
@@ -60,8 +59,10 @@
             <span id="sign-in-state" class="hint"></span>
           </div>
         </div>
-        <label for="model">Model</label>
-        <select id="model"></select>
+        <div id="model-fields">
+          <label for="model">Model</label>
+          <select id="model"></select>
+        </div>
         <p id="model-hint" class="hint" hidden></p>
       </div>
       <div class="row">

@@ -69,6 +69,14 @@
     --shadow-raised: 0 0 0 1px oklch(.946 .003 264.542), 0 2px 4px oklch(0 0 0 / .04), 0 6px 16px oklch(0 0 0 / .07);
     --shadow-overlay: 0 0 0 1px oklch(.946 .003 264.542), 0 4px 8px oklch(0 0 0 / .04), 0 12px 32px oklch(0 0 0 / .1);
   }
+  .work { --block: #eceae2; }
+  .work[data-block=honey] { --block: #ffd739; }
+  .work[data-block=dusk] { --block: #f6bd8d; }
+  .work[data-block=sky] { --block: #b1cff5; }
+  .work[data-block=leaf] { --block: #bfdea6; }
+  .work[data-block=rose] { --block: #f7b3b6; }
+  .work[data-block=lilac] { --block: #cfc5f7; }
+  .comb path { stroke: #1c1c12; }
   .tk-s { color: oklch(.5 .12 150); }
   .tk-n { color: oklch(.55 .14 45); }
   .tk-k { color: oklch(.48 .16 285); }
@@ -102,6 +110,14 @@
       --shadow-raised: 0 0 0 1px oklch(1 0 0 / .13), 0 2px 4px oklch(0 0 0 / .12), 0 6px 16px oklch(0 0 0 / .22);
       --shadow-overlay: 0 0 0 1px oklch(1 0 0 / .15), 0 4px 8px oklch(0 0 0 / .14), 0 12px 32px oklch(0 0 0 / .34);
     }
+    .work { --block: #3a3a36; }
+    .work[data-block=honey] { --block: #7d5a06; }
+    .work[data-block=dusk] { --block: #7d4720; }
+    .work[data-block=sky] { --block: #28528c; }
+    .work[data-block=leaf] { --block: #33663c; }
+    .work[data-block=rose] { --block: #83404f; }
+    .work[data-block=lilac] { --block: #51469a; }
+    .comb path { stroke: #f3f1e8b0; }
     .tk-s { color: oklch(.8 .11 150); }
     .tk-n { color: oklch(.8 .11 60); }
     .tk-k { color: oklch(.78 .11 285); }

@@ -2,6 +2,7 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { CATS } from '../../extension/work.js';
 
 // The window is a page on 127.0.0.1. Anything on this computer can reach that address, so:
 // - Every request must carry Host 127.0.0.1:<port> (no DNS rebinding).
@@ -65,11 +66,16 @@ export function createUiServer({ shell, uiDir, assets = {}, master = random(), n
     '/bee.html': [path.join(uiDir, 'bee.html'), 'text/html; charset=utf-8'],
     '/bee.css': [path.join(uiDir, 'bee.css'), 'text/css; charset=utf-8'],
     '/app.js': [path.join(uiDir, 'app.js'), 'text/javascript; charset=utf-8'],
+    '/beedazzle-ai.js': [path.join(uiDir, 'beedazzle-ai.js'), 'text/javascript; charset=utf-8'],
     '/style.css': [path.join(uiDir, 'style.css'), 'text/css; charset=utf-8'],
     // [mac] The Mac app's window chrome and Settings sections (MAC-WINDOW.md); they do nothing elsewhere.
     '/mac.js': [path.join(uiDir, 'mac.js'), 'text/javascript; charset=utf-8'],
     '/mac.css': [path.join(uiDir, 'mac.css'), 'text/css; charset=utf-8'],
     '/icon.png': [assets.icon, 'image/png'],
+    // What the AI is doing, as the extension's panel shows it: the same words, and the same cats.
+    '/work.js': [path.join(uiDir, '../../../extension/work.js'), 'text/javascript; charset=utf-8'],
+    '/work-card.js': [path.join(uiDir, '../../../extension/work-card.js'), 'text/javascript; charset=utf-8'],
+    ...Object.fromEntries(CATS.map(cat => [`/cats/${cat}.svg`, [path.join(uiDir, '../../../extension/cats', `${cat}.svg`), 'image/svg+xml', { 'cache-control': 'private, max-age=86400' }]])),
     '/cat-bee.png': [assets.beeCat, 'image/png'],
     '/fonts/fraunces.woff2': [path.join(uiDir, 'fonts/fraunces-1.woff2'), 'font/woff2'],
     '/fonts/inter.woff2': [path.join(uiDir, 'fonts/inter-1.woff2'), 'font/woff2'],
@@ -101,7 +107,7 @@ export function createUiServer({ shell, uiDir, assets = {}, master = random(), n
         const file = files[url.pathname];
         if (!file?.[0]) return json(res, 404, { error: 'Not found.' });
         const data = await fs.readFile(file[0]);
-        res.writeHead(200, headers(file[1], file[1].startsWith('text/html') ? { 'content-security-policy': CSP, 'x-frame-options': 'DENY' } : {}));
+        res.writeHead(200, headers(file[1], file[2] || file[1].startsWith('text/html') ? { ...file[2], ...(file[2] ? {} : { 'content-security-policy': CSP, 'x-frame-options': 'DENY' }) } : {}));
         return res.end(req.method === 'HEAD' ? undefined : data);
       }
       if (peerCheck && !await peerAllowed(req.socket)) return json(res, 403, { error: 'BeeDazzle could not confirm that this connection comes from the account it runs for.' });

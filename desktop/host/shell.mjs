@@ -12,6 +12,8 @@ import { Hub, HUB_WEB, appKey } from './hub.mjs';
 import { featured } from '../../extension/featured/index.mjs';
 import { MEDIA_NAME, saveMedia, readMedia } from '../media.mjs';
 import { Analytics } from '../analytics.mjs';
+import { addKeyUrl, webFor } from '../../extension/providers.js';
+import { CELLS, PHASES } from '../../extension/work.js';
 
 // The Linux/Windows counterpart of HarnessModel in BeeDazzle.swift: runs desktop/companion.mjs,
 // answers its host requests through the platform adapter, and keeps the state the window shows:
@@ -39,7 +41,9 @@ const chatTitle = chat => {
 const historyOf = chat => {
   const pairs = [];
   for (const m of chat.messages) {
-    if (m.role === 'you') pairs.push({ request: String(m.text || '').slice(0, 2000) });
+    // Several without an answer between them (sent while it worked) were one request.
+    if (m.role === 'you' && pairs.length && !('reply' in pairs.at(-1))) pairs.at(-1).request = `${pairs.at(-1).request}\n\n${String(m.text || '')}`.slice(0, 2000);
+    else if (m.role === 'you') pairs.push({ request: String(m.text || '').slice(0, 2000) });
     else if ((m.role === 'bee' || m.role === 'error') && pairs.length && !('reply' in pairs.at(-1))) pairs.at(-1).reply = String(m.text || '').slice(0, 2000);
   }
   return pairs.filter(p => 'reply' in p).slice(-4);
@@ -58,6 +62,12 @@ const cleanSteps = list => (Array.isArray(list) ? list : []).slice(-60).filter(s
   ...(typeof s.result === 'string' && s.result ? { result: s.result.slice(0, 640) } : {}),
   ms: Math.max(0, Math.min(36e5, Number(s.ms) || 0)), ...(Number.isFinite(s.at) && s.at > 0 ? { at: Math.round(s.at) } : {}),
 }));
+// The working screen's state (extension/work.js), kept to plain fields: names, titles and colors are the model's.
+const amount = v => Math.max(0, Math.min(1e9, Math.round(Number(v) || 0))), line = (v, n) => typeof v === 'string' ? v.replace(/\s+/g, ' ').slice(0, n) : '';
+const cleanWork = w => w && typeof w === 'object' && Object.hasOwn(PHASES, w.phase) ? {
+  phase: w.phase, part: w.part === 'js' ? 'js' : 'css', name: line(w.name, 200), title: line(w.title, 160), answer: typeof w.answer === 'string' ? w.answer.slice(0, 18000) : '',
+  cells: (Array.isArray(w.cells) ? w.cells : []).slice(-CELLS).map(c => typeof c === 'string' && /^[#\w\s.,%()/+-]{1,80}$/.test(c) ? c : '#ffd739'),
+  ...Object.fromEntries(['thought', 'count', 'steps', 'said', 'saves'].map(k => [k, amount(w[k])])), answerAt: Number(w.answerAt) || 0, started: Number(w.started) || Date.now() } : null;
 // Tokens a run used and, where the price is known, what it would have cost at API prices.
 const cleanUsage = u => u && typeof u === 'object' && Number.isFinite(u.tokens) && u.tokens >= 0
   ? { tokens: Math.round(Math.min(u.tokens, 1e10)), ...(Number.isFinite(u.usd) && u.usd >= 0 && u.usd < 1e5 ? { usd: Math.round(u.usd * 1e6) / 1e6 } : {}) } : null;
@@ -119,7 +129,7 @@ export class Shell {
     // app window shows them on the taskbar and as a notification. onWindow(op): the window's own
     // minimise, maximise and close buttons (a frameless app window only). onBee({ op, … }): the floating
     // bee (sidebee.mjs): its box's buttons and the setting. onUpdate({ op, … }): in-app updates (updater.mjs).
-    Object.assign(this, { adapter, desktopDir, bundleDir, dataDir, node, spawn, env, launcher, onQuit, onActivity, onWindow, onBee, onUpdate });
+    Object.assign(this, { adapter, desktopDir, bundleDir, dataDir, node, spawn, env, launcher, onQuit, onActivity, onWindow, onBee, onUpdate, api });
     this.uploadsDir = path.join(dataDir, 'uploads');
     this.mediaDir = path.join(dataDir, 'media');
     this.spendFile = path.join(dataDir, 'spend.json');
@@ -136,7 +146,8 @@ export class Shell {
     this.update = null;
     this.catalog = { ...Object.fromEntries(Object.entries(AGENTS).map(([n, a]) => [n, a.models])) };
     // Per app: the saved changes last seen (id -> updatedAt), a request in flight, change cards held until its reply.
-    this.mods = new Map(); this.asking = new Map(); this.held = new Map(); this.undoing = new Map(); this.focus = null;
+    this.mods = new Map(); this.asking = new Map(); this.lastAsked = new Map(); this.held = new Map(); this.undoing = new Map(); this.focus = null;
+    this.seenOpen = new Set(); // apps the companion found open although the list had them closed
     this.adding = new Set(); // one install at a time per app, across all open windows
     // The chat each window page shows (page id -> { app, chat }), and per app the one last opened or
     // asked in, where answers nobody asked for (an undo's, a change saved from elsewhere) go.
@@ -145,7 +156,7 @@ export class Shell {
     // counts requests and changes. Both share analytics.json, so the window's switch stops both. This
     // process's own environment counts too (a test run, CI), not only what the companion is given.
     this.analytics = analytics || new Analytics({ dataDir, env: { ...process.env, ...env } });
-    this.account = new Account({ dataDir, api, fetch, name: `BeeDazzle on ${adapter.label}`, openUrl: url => adapter.openExternal(url), onChange: view => { this.publish(); this.followAccount(view); this.hub?.accountChanged(); } });
+    this.account = new Account({ dataDir, api, fetch, name: `BeeDazzle on ${adapter.label}`, openUrl: url => adapter.openExternal(url), onChange: view => { this.accountMoved(); this.publish(); this.followAccount(view); this.hub?.accountChanged(); } });
     // The mod hub (hub.mjs): sharing a change, mods waiting for a yes, authors' updates.
     this.minecraft = new Minecraft({ home: gameFolder({ env }), changed: () => this.publish() });
     this.hub = new Hub({ minecraft: this.minecraft, account: this.account, api, web: env.BEEDAZZLE_WEB || HUB_WEB, fetch, submit: m => this.submit(m), openUrl: url => adapter.openExternal(url),
@@ -174,6 +185,15 @@ export class Shell {
       for (const write of this.subscribers) { try { write(line); } catch {} }
     });
   }
+  // Only what one run does changed, several times a second: the windows get just that.
+  worked(id, work) {
+    const run = this.state.runs.find(r => r.id === id), next = cleanWork(work);
+    if (!run || !next) return;
+    run.work = next;
+    if (this.publishing || this.stopping) return;
+    const line = JSON.stringify({ type: 'work', id, work: next }) + '\n';
+    for (const write of this.subscribers) { try { write(line); } catch {} }
+  }
   subscribe(write) { this.subscribers.add(write); write(this.stopping ? QUIT : JSON.stringify(this.view()) + '\n'); return () => this.subscribers.delete(write); }
   view() {
     const s = this.state, apps = this.apps();
@@ -182,6 +202,8 @@ export class Shell {
       agents: s.agents.map(({ plan, ...a }) => ({ ...a, label: AGENTS[a.name]?.label || a.name, models: modelChoices(this.modelsOf(a.name)) })),
       selectedAgent: s.selectedAgent, selectedModel: Object.fromEntries(Object.keys(AGENTS).map(n => [n, this.modelOf(n)])),
       selectedEffort: Object.fromEntries(Object.keys(AGENTS).map(n => [n, this.effortOf(n)])),
+      // Requests wait for an agent someone had before; a new person starts on BeeDazzle AI. credits: what is left, in words.
+      ownAgent: s.ownAgent, credits: s.credits,
       apps, suggestions: this.ideas(), chats: this.chatIndex(), messages: this.openMessages(), lastChange: this.lastChanges(), runs: s.runs, focus: this.focus,
       featured: this.featuredFor(apps), adding: [...this.adding],
       pairing: s.pairing ? { id: s.pairing.id, code: s.pairing.code } : null,
@@ -210,6 +232,13 @@ export class Shell {
     if (me?.share === false) { this.analytics.setEnabled(false); this.publish(); return; }
     if (me?.userId) this.analytics.identify(me.userId);
   }
+  // BeeDazzle AI runs in the companion on the same sign-in: it reads account.json again when told to.
+  accountMoved() {
+    const token = this.account.token();
+    if (token === this.tokenTold) return;
+    this.tokenTold = token;
+    try { this.send({ type: 'account' }); } catch {} // not running: it reads the file when it starts
+  }
   setBee(state) { this.bee = state && typeof state === 'object' ? state : null; this.publish(); }
   setUpdate(state) { this.update = state && typeof state === 'object' ? state : null; this.publish(); }
   // An agent is working (one of the window's requests, or one from elsewhere): an update waits for it.
@@ -237,6 +266,7 @@ export class Shell {
   effortOf(name) { return this.choiceOf(name).effort; }
   async loadModels() {
     this.catalog = await modelCatalog({ env: this.env, plans: Object.fromEntries(this.state.agents.map(a => [a.name, a.plan || ''])) });
+    if (this.cloudModels) this.catalog.beedazzle = this.cloudModels;
     this.publish();
   }
   apps() {
@@ -281,13 +311,14 @@ export class Shell {
   }
   appState(item, info) {
     const status = info?.status;
-    if (!info || !info.enabled || status === 'disabled') return { state: 'enable', note: 'Needs a restart' };
+    // closed: nothing to restart, so the window offers Open.
+    if (!info || !info.enabled || status === 'disabled') return item.running === false && !this.seenOpen.has(item.id) ? { state: 'enable', closed: true, note: 'Not open' } : { state: 'enable', note: 'Needs a restart' };
     if (status === 'ready') return { state: 'ready', note: 'Connected' };
     if (status === 'closed') return { state: 'closed', note: 'Not open' };
     if (status === 'missing') return item.path || item.running ? { state: 'enable', note: 'Couldn’t connect. Reconnect to try again' } : { state: 'missing', note: 'Not found on this computer' };
     if (status === 'blocked') return { state: 'enable', note: 'Couldn’t connect. Reconnect to try again' };
     if (status === 'paused') return { state: 'enable', note: 'Restart to bring changes back' };
-    return { state: 'connecting', note: 'Connecting…' };
+    return { state: 'connecting', ...(info.opening ? { closed: true } : {}), note: 'Connecting…' };
   }
   ideas() {
     const out = {};
@@ -398,7 +429,7 @@ export class Shell {
     const source = await fs.readFile(path.join(this.desktopDir, 'companion.mjs'), 'utf8').catch(() => '');
     this.state.version = /\{ name: 'BeeDazzle', version: '(\d+\.\d+\.\d+)' \}/.exec(source)?.[1] || '';
     this.analytics.version = this.state.version;
-    this.signedIn = !!this.account.token(); this.identify().catch(() => {});
+    this.tokenTold = this.account.token(); this.signedIn = !!this.tokenTold; this.identify().catch(() => {});
     this.change({ autostart: await this.adapter.autostart.enabled().catch(() => false) });
     this.loadApps();
     await this.startCompanion();
@@ -410,6 +441,14 @@ export class Shell {
     catch (e) { this.appsLoaded = true; this.change({ error: `BeeDazzle couldn’t list your apps: ${e.message}` }); }
     // The floating bee looks again at which apps it can change with the new list.
     try { await this.onBee?.({ op: 'apps' }); } catch {}
+  }
+  // Apps open and close all the time: which one is open is read again when its page is shown.
+  async lookAgain(app) {
+    if (!this.appsLoaded || !this.adapter.listApps || this.installed.get(app)?.enabled || !this.listed.some(a => a.id === app && a.engine)) return;
+    try {
+      const now = new Map((await this.adapter.listApps()).map(a => [a?.id, a?.running])), next = this.listed.map(a => now.has(a.id) && now.get(a.id) !== a.running ? { ...a, running: now.get(a.id) } : a);
+      if (next.some((a, i) => a !== this.listed[i])) { this.listed = next; this.publish(); }
+    } catch {}
   }
   async startCompanion() {
     const extra = await this.adapter.agentPath();
@@ -463,7 +502,10 @@ export class Shell {
         const agents = (Array.isArray(m.agents) ? m.agents : []).filter(a => AGENTS[a?.name]).map(a => ({ name: String(a.name), installed: !!a.installed, ready: !!a.ready, ...(typeof a.plan === 'string' && /^[a-z_]{1,20}$/.test(a.plan) ? { plan: a.plan } : {}) }));
         const plansChanged = agents.some(a => a.plan !== this.state.agents.find(x => x.name === a.name)?.plan);
         const runs = this.runsFrom(this.lastRuns = m.runs), was = this.state.runs.length > 0;
-        Object.assign(this.state, { agents, selectedAgent: AGENTS[m.selectedAgent] ? m.selectedAgent : this.state.selectedAgent, browserConnected: !!m.browserConnected, runs });
+        const cloud = (Array.isArray(m.cloudModels) ? m.cloudModels : []).filter(x => typeof x?.id === 'string' && typeof x.label === 'string').slice(0, 13).map(x => ({ id: x.id, label: x.label.slice(0, 40), efforts: [] }));
+        if (cloud.length) this.cloudModels = this.catalog.beedazzle = cloud;
+        const credits = m.credits && typeof m.credits.text === 'string' ? { text: m.credits.text.slice(0, 80), out: !!m.credits.out, low: !!m.credits.low, plans: !!m.credits.plans, ownKey: !!m.credits.ownKey } : null;
+        Object.assign(this.state, { ownAgent: !!m.ownAgent, credits, agents, selectedAgent: AGENTS[m.selectedAgent] ? m.selectedAgent : this.state.selectedAgent, browserConnected: !!m.browserConnected, runs });
         if (was !== runs.length > 0) this.activity({ busy: !was });
         if (plansChanged) this.loadModels().catch(() => {}); // Opus or Sonnet follows the plan
         if (this.state.companion === 'starting') this.state.companion = 'running';
@@ -480,7 +522,21 @@ export class Shell {
       }
       case 'agent-export': this.change({ connectionExport: { id: String(m.id), name: String(m.name || ''), config: String(m.config || ''), url: String(m.url || ''), token: String(m.token || ''), setup: String(m.setup || '') } }); break;
       case 'external-activity': this.change({ externalActivity: [m.name || 'Agent', m.tool, m.app].filter(Boolean).join(', ') }); break;
-      case 'reply': this.reply(appOf(String(m.target || '')), String(m.text || ''), !!m.error, m.steps, cleanUsage(m.usage)); break;
+      case 'reply': this.reply(appOf(String(m.target || '')), String(m.text || ''), !!m.error, m.steps, cleanUsage(m.usage), ['sign-in', 'add-key', 'own-key'].includes(m.action) ? m.action : null); break;
+      case 'work': this.worked(m.id, m.work); break;
+      case 'answer': this.answer(appOf(String(m.target || '')), m); break;
+      // The run a message was sent into had just ended: it is a request of its own now.
+      case 'fresh': {
+        const app = appOf(String(m.target || '')), last = this.lastAsked.get(m.chat);
+        if (app && last && !this.asking.has(app)) { this.asking.set(app, { ...last, since: Date.now() }); this.change({ runs: this.runsFrom(this.lastRuns) }); }
+        break;
+      }
+      case 'app-open': {
+        const item = this.listed.find(a => a.id === m.app); if (!item) break;
+        this.seenOpen.add(item.id); this.change({ error: `${item.name} is open now. Click Restart ${item.name} to change it.` }); break;
+      }
+      // BeeDazzle's server no longer takes this computer's sign-in.
+      case 'account-refused': if (this.account.token()) { this.dictation.closeAll(); await this.account.signOut('BeeDazzle didn’t accept your sign-in. Sign in again.').catch(() => {}); } break;
       case 'error': this.change({ error: String(m.text || 'Something went wrong.') }); break;
       case 'request-result': {
         const p = this.pending.get(m.id); if (!p) break;
@@ -508,7 +564,7 @@ export class Shell {
         id: r.id, app, ...(site ? { site } : {}), ...(r.chat && r.kind === 'browser' ? { panel: true } : {}),
         // The companion's text ends in its own elapsed time (" · 9s"); the window shows a clock already.
         text: String(progress.text || before?.text || 'Working').replace(/ · \d+(?:m \d+)?s$/, '').slice(0, 200),
-        since: Number(r.started) || before?.since || Date.now(), steps: cleanSteps(progress.steps), ...(cleanUsage(progress.usage) ? { usage: cleanUsage(progress.usage) } : {}),
+        since: Number(r.started) || before?.since || Date.now(), steps: cleanSteps(progress.steps), work: cleanWork(progress.work) || before?.work || null, ...(cleanUsage(progress.usage) ? { usage: { ...cleanUsage(progress.usage), ...(asked?.agent === 'beedazzle' && !r.chat ? { credits: true } : {}) } } : {}),
         ...(before?.handoff || (asked && !r.chat) ? { handoff: before?.handoff || asked.handoff } : {}),
         ...(asked && !r.chat ? { chat: asked.chat } : {}),
       };
@@ -516,12 +572,29 @@ export class Shell {
     for (const [app, asked] of this.asking) if (!runs.some(r => r.app === app && !r.panel)) runs.push({ id: `asked:${app}`, app, chat: asked.chat, text: `Starting ${asked.handoff.agent}`, since: asked.since, steps: [], handoff: asked.handoff });
     return runs;
   }
+  // An answer in the middle of a run that goes on with a message, or only the steps of one that a message stopped.
+  // They go before the messages they don't answer.
+  answer(app, m) {
+    const asked = this.asking.get(app), chat = asked && this.chatIn(app, asked.chat);
+    if (!chat || m.chat !== asked.chat) return;
+    const held = this.held.get(app) || [], steps = cleanSteps(m.steps), usage = cleanUsage(m.usage), text = typeof m.text === 'string' ? m.text : '';
+    this.held.delete(app); this.addSpend(usage);
+    const items = [...(steps.length ? [{ role: 'work', seconds: Math.max(0, Math.round((Date.now() - asked.since) / 1000)), handoff: asked.handoff, steps, ...(usage ? { usage } : {}) }] : []), ...(text ? [{ role: 'bee', text }] : []), ...held];
+    asked.since = Date.now();
+    this.push(app, chat.id, ...items);
+    const at = chat.messages.findIndex(x => (Array.isArray(m.before) ? m.before : []).includes(x.id));
+    if (at < 0 || !items.length) return;
+    const added = chat.messages.splice(-items.length); chat.messages = chat.messages.toSpliced(at, 0, ...added);
+    this.saveChats(); this.publish();
+  }
   // A request's answer becomes the bee's message, followed by the changes it saved. Answers nobody
   // here asked for (undo, reset, an agent connected from elsewhere) are notes.
-  reply(app, text, error, steps, usage = null) {
+  reply(app, text, error, steps, usage = null, action = null) {
     if (!app) return;
     usage ||= cleanUsage(this.state.runs.find(r => r.app === app && !r.panel)?.usage);
-    this.addSpend(usage);
+    // BeeDazzle AI spends credits, which the account counts: it isn't part of what an agent's work would have cost.
+    const credits = this.asking.get(app)?.agent === 'beedazzle';
+    if (credits) usage &&= { ...usage, credits }; else this.addSpend(usage);
     if (this.asking.has(app)) {
       const asked = this.asking.get(app); this.asking.delete(app);
       const held = this.held.get(app) || []; this.held.delete(app);
@@ -529,7 +602,7 @@ export class Shell {
       // What the agent did, kept above its answer so it can be opened later.
       const work = { role: 'work', seconds: Math.max(0, Math.round((Date.now() - asked.since) / 1000)), handoff: asked.handoff, steps: cleanSteps(steps ?? (this.state.runs.find(r => r.app === app && !r.panel)?.steps || [])), ...(usage ? { usage } : {}) };
       // A refusal before the agent did anything (not signed in, app closed) needs no trace.
-      this.push(app, asked.chat, ...(work.steps.length || !error ? [work] : []), { role: error ? 'error' : 'bee', text: answer }, ...held);
+      this.push(app, asked.chat, ...(work.steps.length || !error ? [work] : []), { role: error ? 'error' : 'bee', text: answer, ...(action ? { action } : {}) }, ...held);
       this.activity({ done: { app, name: app === WEB ? 'Websites in Chrome' : this.apps().find(a => a.id === app)?.name || NAMES[app] || app.replace(/^app:/, ''), text: answer, error: !!error, changes: held.length } });
     } else {
       if (error || app === WEB) this.undoing.delete(app);
@@ -546,7 +619,7 @@ export class Shell {
         id: x.id, name: String(x.name || 'A change'), description: String(x.description || ''), enabled: x.enabled !== false,
         updatedAt: Number(x.updatedAt) || 0, ...(featured.some(f => f.key === x.featuredKey) && { featuredKey: x.featuredKey }),
       })) : [];
-      this.installed.set(id, { status: String(a.status || 'checking'), message: String(a.message || ''), installed: !!a.installed, enabled: !!a.enabled, changes: Number(a.changes) || 0, name: typeof a.name === 'string' ? a.name : null, mods, native: a.native === true });
+      this.installed.set(id, { status: String(a.status || 'checking'), message: String(a.message || ''), installed: !!a.installed, enabled: !!a.enabled, changes: Number(a.changes) || 0, name: typeof a.name === 'string' ? a.name : null, mods, native: a.native === true, opening: a.opening === true });
       this.diffMods(id, mods);
     }
     this.publish(); this.hub.appsChanged().catch(() => {});
@@ -567,6 +640,8 @@ export class Shell {
       return;
     }
     for (const id of gone) this.edit(app, m => m.role === 'change' && m.mod === id ? { ...m, undone: true } : null);
+    // Saved and removed again within one request: there is nothing to show for it.
+    if (gone.length && this.held.has(app)) this.held.set(app, this.held.get(app).filter(m => !gone.includes(m.mod)));
     const cards = fresh.map(m => ({ role: 'change', title: m.name, detail: m.description, mod: m.id }));
     if (!cards.length) return;
     if (this.asking.has(app)) this.held.set(app, [...(this.held.get(app) || []), ...cards]);
@@ -648,6 +723,15 @@ export class Shell {
         this.send({ type: 'select-agent', name: body.name });
         this.publish(); return;
       }
+      // Which of the account's models BeeDazzle AI uses, chosen in Settings; it doesn't change the agent.
+      case 'cloud-model': {
+        if (!this.modelsOf('beedazzle').some(m => m.id === body.model)) throw fail('Unknown model.');
+        this.prefs = { ...this.prefs, models: { ...this.prefs.models, beedazzle: body.model } };
+        await this.writeJson(this.prefsFile, this.prefs).catch(() => {});
+        this.publish(); return;
+      }
+      case 'open-add-key': await this.adapter.openExternal(addKeyUrl(this.api)); return;
+      case 'open-plans': await this.adapter.openExternal(`${webFor(this.api)}/dashboard/plan`); return;
       case 'approve-pair': if (!this.state.pairing || id() !== this.state.pairing.id) throw fail('This request to connect has ended. Click Connect in the BeeDazzle extension again.'); this.send({ type: 'approve-pair', id: body.id }); return;
       case 'deny-pair': this.change({ pairing: null }); return;
       case 'create-connection': {
@@ -658,7 +742,7 @@ export class Shell {
       case 'export-connection': case 'revoke-connection': this.send({ type: body.type, id: id() }); return;
       case 'enable-app': {
         const a = app(), name = this.listed.find(x => x.id === a)?.name;
-        this.send({ type: 'enable-app', app: a, ...(a.startsWith('app:') && name ? { name: String(name).slice(0, 120) } : {}) }); return;
+        this.send({ type: 'enable-app', app: a, ...(a.startsWith('app:') && name ? { name: String(name).slice(0, 120) } : {}), ...(body.closed === true ? { closed: true } : {}) }); return;
       }
       case 'disable-app': this.send({ type: 'disable-app', app: app() }); return;
       case 'open-app': {
@@ -730,7 +814,7 @@ export class Shell {
       case 'view-chat': {
         const a = chatApp(), chat = this.chatIn(a, body.chat);
         if (!chat) throw fail('This chat was deleted.');
-        this.look(a, chat.id, body.page); this.publish(); return;
+        this.look(a, chat.id, body.page); this.publish(); void this.lookAgain(a); return;
       }
       case 'delete-chat': {
         const a = chatApp(), chat = this.chatIn(a, body.chat);
@@ -834,29 +918,26 @@ export class Shell {
         chat = this.newChat(hit.id);
         this.focusChat.set(hit.id, chat.id);
         this.focus = { app: hit.id, chat: chat.id, nonce: randomUUID() };
-        if (hit.state !== 'ready') { this.push(hit.id, chat.id, { role: 'you', text: text.trim() }, { role: 'bee', text: hit.state === 'closed' ? `Open ${hit.name}, then send this again.` : `To change ${hit.name}, BeeDazzle has to restart it. Click Restart ${hit.name}, then send this again.` }); return { app: hit.id, chat: chat.id }; }
+        if (hit.state !== 'ready') { this.push(hit.id, chat.id, { role: 'you', text: text.trim() }, { role: 'bee', text: hit.state === 'closed' ? `Open ${hit.name}, then send this again.` : hit.closed ? `Click Open ${hit.name}, then send this again.` : `To change ${hit.name}, BeeDazzle has to restart it. Click Restart ${hit.name}, then send this again.` }); return { app: hit.id, chat: chat.id }; }
         appId = hit.id;
       }
       if (appId !== WEB && !this.isAppId(appId)) throw fail('Choose an app from the list.');
       if (!Array.isArray(uploads) || uploads.length > UPLOAD_COUNT) throw fail(`Attach up to ${UPLOAD_COUNT} files.`);
       const files = uploads.map(u => { const f = this.uploads.get(u); if (!f) throw fail('Attach the file again.'); return f; });
-      if (this.adding.has(appId) || this.asking.has(appId) || this.state.runs.some(r => r.app === appId && !r.panel)) throw fail('This one is still working. Stop it or wait for it to finish.');
+      const working = this.asking.get(appId);
+      if (working && !this.adding.has(appId) && chatId && working.chat === chatId) return await this.sendInto(appId, pick(appId), working, text.trim(), files, from);
+      if (this.adding.has(appId) || working || this.state.runs.some(r => r.app === appId && !r.panel)) throw fail('This one is still working. Stop it or wait for it to finish.');
       chat ||= pick(appId);
       this.look(appId, chat.id, page);
       const history = historyOf(chat);
       for (const u of ids) this.sending.add(u);
       const agent = this.state.selectedAgent, model = this.modelOf(agent), effort = this.effortOf(agent);
-      // Pictures keep a copy for the chat to show; other files only their names.
-      const shown = [];
-      for (const f of files) {
-        let media = null;
-        try { const bytes = await fs.readFile(f.path); const type = pictureType(bytes); if (type && bytes.length <= 10 * 1024 * 1024) media = await saveMedia(this.mediaDir, bytes, type); } catch {}
-        shown.push(media ? { name: f.name, media } : f.name);
-      }
+      const shown = await this.shownFiles(files);
       this.push(appId, chat.id, { role: 'you', text: text.trim(), ...(files.length ? { files: shown } : {}) });
       const chosen = this.modelsOf(agent).find(m => m.id === model);
-      const handoff = { agent: AGENTS[agent]?.label || 'your agent', ...(model && chosen ? { model: chosen.label } : {}), ...(effort ? { effort: EFFORT_LABELS[effort] } : {}), ...(files.length ? { files: files.length } : {}) };
-      this.asking.set(appId, { since: Date.now(), handoff, chat: chat.id });
+      const handoff = { agent: AGENTS[agent]?.label || 'your agent', ...(model && chosen && agent !== 'beedazzle' ? { model: chosen.label } : {}), ...(effort ? { effort: EFFORT_LABELS[effort] } : {}), ...(files.length ? { files: files.length } : {}) };
+      this.asking.set(appId, { since: Date.now(), handoff, agent, chat: chat.id, model, effort });
+      this.lastAsked.set(chat.id, this.asking.get(appId)); if (this.lastAsked.size > 50) this.lastAsked.delete(this.lastAsked.keys().next().value);
       this.change({ runs: this.runsFrom(this.lastRuns), error: '' });
       try {
         // The chat's id and its last few requests and answers: the agent remembers this chat only.
@@ -874,6 +955,30 @@ export class Shell {
       // way); the companion has read them into memory once it acknowledges the request.
       await this.releaseIds(ids);
     }
+  }
+  // Pictures keep a copy for the chat to show; other files only their names.
+  async shownFiles(files) {
+    const shown = [];
+    for (const f of files) {
+      let media = null;
+      try { const bytes = await fs.readFile(f.path); const type = pictureType(bytes); if (type && bytes.length <= 10 * 1024 * 1024) media = await saveMedia(this.mediaDir, bytes, type); } catch {}
+      shown.push(media ? { name: f.name, media } : f.name);
+    }
+    return shown;
+  }
+  // A message into the request that is working in this chat: the companion hands it to the agent that has it.
+  async sendInto(appId, chat, working, text, files, from) {
+    const history = historyOf(chat), id = randomUUID(), { agent, model, effort } = working;
+    const shown = await this.shownFiles(files);
+    this.push(appId, chat.id, { id, role: 'you', text, ...(files.length ? { files: shown } : {}) });
+    const message = { text, files: files.map(f => f.path), agent, ...(model ? { model } : {}), ...(effort ? { effort } : {}), chat: chat.id, history, from: from === 'side bee' ? 'side bee' : 'window', into: true, message: id };
+    try { await this.submit(appId === WEB ? { type: 'ask-browser', ...message } : { type: 'ask', target: targetOf(appId), ...message }); }
+    catch (e) {
+      // As a request of its own it was refused; into the one that works, that one goes on.
+      if (this.asking.has(appId) && this.asking.get(appId) !== working) this.reply(appId, e.message, true);
+      else this.push(appId, chat.id, { role: 'error', text: e.message });
+    }
+    return { app: appId, chat: chat.id };
   }
   async releaseIds(ids) { for (const u of Array.isArray(ids) ? ids : []) { if (typeof u !== 'string') continue; this.sending.delete(u); await this.dropUpload(u); } }
   async upload(name, body, owner = null) {

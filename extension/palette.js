@@ -123,7 +123,7 @@
   <div class="sheet">
     <form class="ask">
       <svg class="mark" viewBox="3 3 34 34" aria-hidden="true"><rect x="3" y="3" width="34" height="34" rx="9" fill="#ffd739"/><path fill="#000" d="M12 10h9c7 0 9 8 3 10 8 2 6 11-2 11H12zm6 4v5h3c3 0 3-5 0-5zm0 9v5h4c3 0 3-5 0-5z"/></svg>
-      <input class="q" type="text" autocomplete="off" spellcheck="false" placeholder="Ask your agent to change this page" aria-label="Ask your agent to change this page" maxlength="4000">
+      <input class="q" type="text" autocomplete="off" spellcheck="false" placeholder="What do you want to change?" aria-label="What do you want to change on this page?" maxlength="4000">
       <button class="send" type="submit" aria-label="Ask" title="Ask" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M3.75 7.5L8 3.25l4.25 4.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     </form>
     <div class="status"><span class="dot"></span><span class="label">Connecting…</span><span class="keys"><kbd>↑</kbd><kbd>↓</kbd><kbd>Space</kbd><kbd>Esc</kbd></span></div>
@@ -183,15 +183,20 @@
   }
   let waiting = null;
 
+  let signedOut = false;
+  let beeAnswers = false;
   function renderStatus(state) {
     const s = state?.status ?? {};
     const dot = $('.dot');
     let label;
-    if (state?.mode === 'api') label = s.provider === 'BeeDazzle' ? 'Using BeeDazzle AI' : `Using your ${s.provider || 'own'} API key`;
+    const bee = state?.mode === 'api' && s.provider === 'BeeDazzle';
+    beeAnswers = bee;
+    signedOut = bee && !s.connected;
+    if (state?.mode === 'api') label = bee ? (signedOut ? 'Sign in to start' : 'Using BeeDazzle AI') : `Using your ${s.provider || 'own'} API key`;
     else if (state?.mode === 'cloud' && !s.linked) label = 'Not linked: link this browser in Advanced settings';
     else if (!s.connected) label = state?.mode === 'local' ? 'Local bridge not running' : state?.mode === 'cloud' ? 'Reconnecting to BeeDazzle…' : 'Not connected to the BeeDazzle app';
     else label = s.agentListening ? 'Your agent is listening' : 'Connected. No agent is listening right now; messages wait for it.';
-    dot.className = `dot ${state?.mode === 'api' || (s.connected && s.agentListening) ? 'ok' : s.connected ? '' : 'bad'}`;
+    dot.className = `dot ${signedOut ? '' : state?.mode === 'api' || (s.connected && s.agentListening) ? 'ok' : s.connected ? '' : 'bad'}`;
     $('.label').textContent = label;
   }
 
@@ -262,7 +267,7 @@
     addReply(text, 'me');
     const r = await send({ type: 'beedazzle-chat', text });
     if (r?.ok === false) return addReply(r.error, 'err');
-    waiting = crewLine(r?.agentListening ? 'Sent. Your agent is on it.' : 'Sent. It will be picked up when your agent next listens.');
+    waiting = crewLine(r?.signIn ? 'Finish signing in, then BeeDazzle starts.' : beeAnswers ? 'BeeDazzle is on it.' : r?.agentListening ? 'Sent. Your agent is on it.' : 'Sent. It will be picked up when your agent next listens.');
     glow(WORKING);
   });
   input.addEventListener('input', () => ($('.send').disabled = !input.value.trim()));

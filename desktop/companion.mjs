@@ -6,8 +6,11 @@ import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { TOOLS, PORT, STORE_EXTENSION, secret, equalSecret, allowedOrigin, validHost, signed, RequestSigns, Pairing, Relay, NativeMods, rpc, targetOrigin, validateTool } from './core.mjs';
-import { detectAgents, runAgent, validModel, validEffort } from './agents.mjs';
-import { AGENTS, EFFORT_LABELS, modelCatalog, modelChoices, resolveChoice } from './models.mjs';
+import { detectAgents, runAgent, startingAgent, AGENT_INSTRUCTIONS, validModel, validEffort } from './agents.mjs';
+import { runCloudAgent, Inbox, addedRequest, cloudRequest, serverOf } from './cloud-agent.mjs';
+import { Account, API } from './host/account.mjs';
+import { creditsText, outOfCredits } from '../extension/credits.js';
+import { AGENTS, EFFORT_LABELS, modelCatalog, modelChoices, resolveChoice, cloudModels } from './models.mjs';
 import { reconstructionPreset } from './presets.mjs';
 import { InstalledApps } from './installed.mjs';
 import { AgentConnections, connectedRequest, pinnedGenericTools, pinnedMacTools, CONNECTED_INSTRUCTIONS } from './connected.mjs';
@@ -37,11 +40,14 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = defaultDataDir();
 await fs.mkdir(path.join(dataDir, 'jobs'), { recursive: true, mode: 0o700 });
 // The /health answer; scripts/companion-version.mjs and the Linux/Windows shell read the version from it.
-const HEALTH = { name: 'BeeDazzle', version: '0.21.1' };
+const HEALTH = { name: 'BeeDazzle', version: '0.22.0' };
 const analytics = new Analytics({ dataDir, version: HEALTH.version });
 analytics.track('app_opened', { shell: { darwin: 'mac', win32: 'windows' }[process.platform] || 'linux' });
 let state = { mods: {}, history: {}, agent: 'codex', models: {}, efforts: {} };
 try { state = { ...state, ...JSON.parse(await fs.readFile(path.join(dataDir, 'state.json'), 'utf8')) }; } catch (e) { if (e.code !== 'ENOENT') throw e; }
+// Whether Claude Code or Codex has ever been signed in here. Files from before BeeDazzle AI don't say: whoever
+// had picked Claude Code or saved a change did.
+state.ownAgent ??= state.agent === 'claude' || Object.values(state.mods || {}).some(list => list?.length);
 let persistTail = Promise.resolve();
 const persist = () => {
   const snapshot = JSON.stringify(state);
@@ -53,7 +59,7 @@ const persist = () => {
 };
 const emit = (type, value = {}) => process.stdout.write(JSON.stringify({ type, ...value }) + '\n');
 const connections = await new AgentConnections(dataDir, { notify: emit }).load();
-let agents = [], browserSeen = 0;
+let agents = [], selected = state.agent, browserSeen = 0;
 // Requests running now. Each chat (a panel chat, an app's thread) runs on its own, side by side; a
 // second request to the same one waits until the first finishes or is stopped.
 const jobs = new Set();
@@ -64,7 +70,48 @@ const runInfo = j => ({ id: j.id, kind: j.target.kind, target: j.target.displayK
 const nativePending = new Map(), relay = new Relay();
 const browserConnected = () => !!state.browser && Date.now() - browserSeen < 8000;
 const browser = new BrowserBridge(relay, browserConnected);
-const emitStatus = () => emit('status', { agents: agents.map(({ binary, launcher, ...a }) => a), selectedAgent: state.agent, browserConnected: Date.now() - browserSeen < 8000, busy: jobs.size > 0, progress: [...jobs].at(-1)?.progress.snapshot() || null, runs: [...jobs].map(runInfo) });
+const emitStatus = () => emit('status', { agents: agents.map(({ binary, launcher, ...a }) => a), selectedAgent: selected, ownAgent: !!state.ownAgent, credits: creditsView(), cloudModels: cloudModels(balance).map(({ id, label }) => ({ id, label })), browserConnected: Date.now() - browserSeen < 8000, busy: jobs.size > 0, progress: [...jobs].at(-1)?.progress.snapshot() || null, runs: [...jobs].map(runInfo) });
+// BeeDazzle AI (cloud-agent.mjs) runs on this computer's sign-in. The shell keeps that in account.json and says
+// when it changed ('account'); it is read here, and nothing this process prints or answers ever holds it.
+const api = process.env.BEEDAZZLE_API || API;
+let account = await new Account({ dataDir, api }).load(), balance = null;
+const cloudAgent = () => ({ name: 'beedazzle', installed: true, ready: !!account.token() });
+const creditsLow = () => { const c = balance.credits; return !!c?.granted && c.left_usd > 0 && c.left_usd < 1 && !cloudKey(); };
+const cloudKey = () => balance?.models?.find?.(m => m?.id === 'claude-auto')?.via === 'own_key';
+// Credits left, in the extension's words; whether they run low (under $1, when the window shows them), whether paid plans are on, and whether Claude runs on the person's own key.
+const creditsView = () => balance && account.token() ? { text: creditsText(balance, 'claude-auto'), out: outOfCredits(balance, 'claude-auto'), low: creditsLow(), plans: !!balance.paid, ownKey: cloudKey() } : null;
+let balanceLoading = null;
+const loadBalance = () => balanceLoading ||= fetchBalance().finally(() => { balanceLoading = null; });
+async function fetchBalance() {
+  const token = account.token();
+  let next = null;
+  if (token) {
+    try {
+      const response = await fetch(`${serverOf(api)}/v1/ai/balance`, { headers: { authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(15000) });
+      if (response.status === 401 && token === account.token()) emit('account-refused');
+      next = response.ok ? await response.json() : null;
+    } catch { next = balance; } // offline: the last one known stands
+  }
+  if (token !== account.token()) return fetchBalance(); // signed in or out meanwhile
+  balance = next; emitStatus();
+}
+async function reloadAccount() {
+  account = await new Account({ dataDir, api }).load(); balance = null;
+  agents = agents.map(a => a.name === 'beedazzle' ? cloudAgent() : a);
+  selected = startingAgent(state, agents); emitStatus();
+  await loadBalance();
+}
+// Which agents are signed in, and the one requests go to.
+async function refreshAgents() {
+  agents = [...await detectAgents(), cloudAgent()]; await loadCatalog(true);
+  if (cliAgents().some(a => a.ready)) state.ownAgent = true;
+  selected = startingAgent(state, agents);
+  if (selected !== 'beedazzle') state.agent = selected;
+  emitStatus();
+}
+// The extension runs BeeDazzle AI itself, so it only hears of the agents on this computer.
+const cliAgents = () => agents.filter(a => a.name !== 'beedazzle');
+const panelAgent = () => state.agent !== 'beedazzle' ? state.agent : cliAgents().some(a => a.name === state.panelAgent && a.ready) ? state.panelAgent : cliAgents().find(a => a.ready)?.name || 'codex';
 const pairing = new Pairing(request => emit('pair', request));
 // The paired extension can start this app when it isn't running (native-host.mjs). Before any pairing the
 // store extension may, so its Connect button can open the app the first time too. A failure only means the
@@ -84,7 +131,7 @@ async function loadCatalog(force) {
   catalogAt = Date.now(); catalog = await modelCatalog({ plans: Object.fromEntries(agents.map(a => [a.name, a.plan || ''])) });
 }
 const choiceOf = name => resolveChoice(catalog[name], state.models[name], state.efforts[name]);
-const extAgents = () => agents.map(a => ({ name: a.name, label: AGENTS[a.name]?.label || a.name, installed: !!a.installed, ready: !!a.ready, models: modelChoices(catalog[a.name] || []), ...choiceOf(a.name) }));
+const extAgents = () => cliAgents().map(a => ({ name: a.name, label: AGENTS[a.name]?.label || a.name, installed: !!a.installed, ready: !!a.ready, models: modelChoices(catalog[a.name] || []), ...choiceOf(a.name) }));
 function nativeCall(target, name, input) {
   if (target.endsWith(':installed')) return installed.invoke(target, name, input);
   return requestHost('native', { target, name, input });
@@ -169,6 +216,19 @@ async function saveAttachedBackground(target, input, batch) {
   return mods.saveImage(key, style, image);
 }
 
+// One job's MCP server: the tools of its target, and what each does. The /mcp route answers an agent's process
+// with it, and BeeDazzle AI (cloud-agent.mjs) uses the same one from here.
+function jobRpc(active, message) {
+  if (message?.method === 'initialize') active.progress.stage('Agent connected; preparing the change');
+  return rpc(message, (name, args, about) => active.progress.tool(name, () => {
+    if (!jobs.has(active) || active.controller.signal.aborted) throw new Error('This job has ended.');
+    if (ATTACHMENT_TOOLS.some(t => t.name === name)) return attachments.invoke(active.attachmentBatch, name, args);
+    if (name === IMAGE_BACKGROUND_TOOL.name) return saveAttachedBackground(active.target, args, active.attachmentBatch).then(r => noteChange(active.target, name, args, r));
+    return scopedCall(active.target, name, active.compact && name === 'screenshot_app' ? { ...args, compact: true } : args).then(r => noteChange(active.target, name, args, r));
+  }, { ...args, ...about }), isDirect(active.target)
+    ? { tools: [...DIRECT_TOOLS, ...ATTACHMENT_TOOLS], instructions: DIRECT_INSTRUCTIONS + ' ' + ATTACHMENT_INSTRUCTIONS }
+    : isMacApp(active.target.key) ? { tools: pinnedMacTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'jvm' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : isGenericApp(active.target.key) || active.target.key.endsWith(':installed') ? { tools: pinnedGenericTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'native' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : { tools: [...(active.target.kind === 'browser' ? PAGE_TOOLS : TOOLS), ...ATTACHMENT_TOOLS, ...(active.target.kind === 'browser' ? [] : [IMAGE_BACKGROUND_TOOL])], instructions: ATTACHMENT_INSTRUCTIONS });
+}
 async function scopedCall(target, name, input) {
   if (target.kind === 'browser') return pageCall(target, name, input);
   if (isMacApp(target.key) || isGenericApp(target.key)) { assertOriginalWindowTool(name); return engines.invoke(name, { ...input, app: target.key }); }
@@ -178,11 +238,11 @@ async function scopedCall(target, name, input) {
   if (['save_mod', 'toggle_mod', 'delete_mod'].includes(name)) return mods.change(target.key, name, input);
   return nativeCall(target.key, name, input);
 }
-function publish(target, text, error = false, steps, usage, stats) {
+function publish(target, text, error = false, steps, usage, stats, action) {
   // The extension files each reply under the chat it came from; a request from its panel also gets what it
   // took (stats), which the extension counts as its own (docs/ANALYTICS.md).
   if (isExtension(target)) relay.commands.push({ kind: 'reply', text, error, ...(target.memory ? { chat: target.memory.replace(/^chat:/, '') } : {}), ...(stats ? { stats } : {}) });
-  emit('reply', { target: target.displayKey || target.key, text, error, ...(steps ? { steps } : {}), ...(usage ? { usage } : {}) });
+  emit('reply', { target: target.displayKey || target.key, text, error, ...(steps ? { steps } : {}), ...(usage ? { usage } : {}), ...(action ? { action } : {}) });
 }
 // Screenshots an agent takes while it works, kept for the window's trace (media.mjs).
 const keepShot = (data, mime) => saveMedia(path.join(dataDir, 'media'), data, mime);
@@ -194,19 +254,29 @@ function windowChat(m, native) {
   const history = (Array.isArray(m.history) ? m.history : []).slice(-4).filter(h => h && typeof h.request === 'string' && typeof h.reply === 'string').map(h => ({ request: h.request.slice(0, 2000), reply: h.reply.slice(0, 2000) }));
   return { history, ...(native ? { memory: `${m.target}#${m.chat}` } : {}) };
 }
+const chatOf = m => typeof m.chat === 'string' && /^[\w-]{1,80}$/.test(m.chat) ? m.chat : null;
 // The app's name for the steps people read ("Ran code in Discord"), when BeeDazzle knows it.
 const appName = target => target.kind === 'browser' ? '' : installed.info[target.key]?.name || macApps.list().find(a => a.app === target.key)?.name || '';
 // from: who asked, for usage analytics: 'window' or 'side bee' (the Linux/Windows window), 'mac', or 'panel' (the
 // extension, which counts its own requests).
-async function ask(target, text, agentName, files = [], model, effort, from = 'mac') {
+// chat: the window's chat it came from. after: the run it goes on from ({ requests, reply, stopped, started, added, spent, batch }).
+async function ask(target, text, agentName, files = [], model, effort, from = 'mac', chat = null, after = null) {
   if ([...jobs].some(j => runKey(j.target) === runKey(target))) throw new Error('This chat is still working. Stop it or wait for it to finish.');
   if (typeof text !== 'string' || !text.trim() || text.length > 8000) throw new Error('Write a request up to 8,000 characters.');
-  const agent = agentName ? agents.find(a => a.name === agentName && a.ready) : agents.find(a => a.name === state.agent && a.ready) || agents.find(a => a.ready);
+  const among = from === 'panel' ? cliAgents() : agents;
+  const agent = agentName ? among.find(a => a.name === agentName && a.ready) : among.find(a => a.name === selected && a.ready) || among.find(a => a.ready);
+  if (!agent && from !== 'panel' && (agentName || selected) === 'beedazzle') throw new Error('Sign in to BeeDazzle first.');
   if (!agent) { if (from !== 'panel') analytics.track('error', { type: 'request', message: 'no agent signed in' }); throw new Error(`Sign in to Claude Code or Codex, then click ${process.platform === 'darwin' ? 'Refresh agents' : 'Check again'} in the BeeDazzle app.`); }
+  const cloud = agent.name === 'beedazzle';
+  // Used once, BeeDazzle AI stays the choice here, also when Claude Code or Codex signs in later.
+  if (cloud && state.agent !== 'beedazzle') { state.agent = selected = 'beedazzle'; void persist().catch(() => {}); }
   const token = secret(), controller = new AbortController();
-  const current = { id: randomUUID(), token, target, controller, started: Date.now(), progress: new RunProgress({ target: target.displayKey || target.key, app: appName(target), page: target.kind === 'browser', notify: emitStatus, saveImage: keepShot }) }; jobs.add(current); emitStatus();
+  const done = Promise.withResolvers(), ready = Promise.withResolvers();
+  const current = { id: randomUUID(), token, target, controller, compact: cloud, started: after?.started || Date.now(), chat, cloud, from, choice: [agent.name, model, effort], requests: [...(after?.stopped ? after.requests : []), text], added: after?.added || 0,
+    earlier: after?.spent || null, inbox: new Inbox(), next: null, done: done.promise, end: done.resolve, ready: ready.promise, attachmentBatch: after?.batch || null, progress: new RunProgress({ target: target.displayKey || target.key, app: appName(target), page: target.kind === 'browser', notify: emitStatus, working: () => emitWork(current), saveImage: keepShot }) }; jobs.add(current); emitStatus();
+  if (after) current.progress.work = { ...current.progress.work, started: current.started };
   current.about = from === 'panel' ? null : requestAbout(target, agent, files, model, effort, from);
-  if (current.about) analytics.track('request_sent', current.about);
+  if (current.about && !after?.stopped) analytics.track('request_sent', current.about);
   try {
     current.progress.stage('Checking app access');
     current.nativeContext = await nativeRequestContext(target, app => engines.discover(app), async (app, runtime) => {
@@ -215,25 +285,96 @@ async function ask(target, text, agentName, files = [], model, effort, from = 'm
     });
     if (!current.nativeContext && target.kind !== 'browser' && isGenericApp(target.key)) current.nativeContext = GENERIC_CONTEXT;
     if (controller.signal.aborted) throw new Error('Request cancelled.');
-    current.attachmentBatch = await attachments.capture(files);
+    current.attachmentBatch ||= await attachments.capture(files);
+    ready.resolve();
   }
-  catch (e) { jobs.delete(current); emitStatus(); finished(current, false, 'the app couldn’t be prepared for the request'); throw e; }
-  if (controller.signal.aborted) { attachments.release(current.attachmentBatch); jobs.delete(current); emitStatus(); finished(current, false); throw new Error('Request cancelled.'); }
+  catch (e) { jobs.delete(current); current.end(); if (current.next) return follow(current, true); attachments.release(current.attachmentBatch); emitStatus(); finished(current, false, 'the app couldn’t be prepared for the request'); throw e; }
+  if (controller.signal.aborted) { jobs.delete(current); current.end(); if (current.next) return follow(current, true); attachments.release(current.attachmentBatch); emitStatus(); finished(current, false); throw new Error('Request cancelled.'); }
   const memory = target.memory || target.key, history = target.history || conversations.get(memory) || [];
-  const prompt = `Target: ${JSON.stringify({ ...target, memory: undefined, history: undefined })}\nRecent requests and replies: ${JSON.stringify(history)}\n${isDirect(target) ? DIRECT_INSTRUCTIONS : isExtension(target) ? BROWSER_INSTRUCTIONS : ''}\n${current.nativeContext ? JSON.stringify(current.nativeContext) : ''}\nUser request: ${text}\nAttached files: ${JSON.stringify(attachments.list(current.attachmentBatch))}`;
-  runAgent(agent, { url: `http://127.0.0.1:${PORT}/mcp`, token, prompt, jobsDir: path.join(dataDir, 'jobs'), signal: controller.signal, ...(validModel(model) ? { model } : {}), ...(validEffort(effort) ? { effort } : {}), images: attachments.images(current.attachmentBatch),
-    onProgress: phase => { if (jobs.has(current)) current.progress.stage(phase); }, onNote: (kind, note) => { if (jobs.has(current)) current.progress.note(kind, note); }, onUsage: u => { if (jobs.has(current)) current.progress.usage(u); } }).then(reply => {
-    conversations.set(memory, [...history, { request: text, reply }].slice(-4)); current.progress.finish(reply); publish(target, reply, false, current.progress.steps(), current.progress.spend, finished(current, true));
+  const { memory: _memory, history: _history, ...about } = target, guide = isDirect(target) ? DIRECT_INSTRUCTIONS : isExtension(target) ? BROWSER_INSTRUCTIONS : '';
+  const listed = attachments.list(current.attachmentBatch), images = attachments.images(current.attachmentBatch);
+  // Another model than Auto only while the account may use it.
+  const allowed = async () => { if (model && model !== 'claude-auto' && !balance) await loadBalance(); return resolveChoice(cloudModels(balance), model).model; };
+  const listen = { onProgress: phase => { if (jobs.has(current)) current.progress.stage(phase); }, onNote: (kind, note) => { if (jobs.has(current)) current.progress.note(kind, note); }, onUsage: u => { if (jobs.has(current)) current.progress.usage(u); } };
+  // Claude Code and Codex can't be told something in the middle: they start again, and hear what they were busy with.
+  const busyWith = after?.stopped ? `You were working on this when the user sent the next message, so that work was stopped; what it had already changed stays: ${JSON.stringify(after.requests.join('\n\n'))}. Do both, and where they differ, the new message counts.\n` : '';
+  const run = cloud
+    ? async () => runCloudAgent({ api, token: () => account.token(), model: await allowed(), system: AGENT_INSTRUCTIONS, content: cloudRequest({ target: about, history, instructions: guide, context: current.nativeContext, text, files: listed, images }),
+      rpc: message => jobRpc(current, message), chat: current.id, signal: controller.signal, prices: () => balance?.models, inbox: current.inbox, onEvent: ev => { if (jobs.has(current)) current.progress.event(ev); }, onAnswer: reply => answered(current, reply), ...listen })
+    : () => runAgent(agent, { url: `http://127.0.0.1:${PORT}/mcp`, token, prompt: `Target: ${JSON.stringify(about)}\nRecent requests and replies: ${JSON.stringify(history)}\n${guide}\n${current.nativeContext ? JSON.stringify(current.nativeContext) : ''}\n${busyWith}User request: ${text}\nAttached files: ${JSON.stringify(listed)}`,
+      jobsDir: path.join(dataDir, 'jobs'), signal: controller.signal, ...(validModel(model) ? { model } : {}), ...(validEffort(effort) ? { effort } : {}), images, ...listen });
+  run().then(reply => {
+    current.reply = reply; current.next = current.next && { ...current.next, late: true };
+    conversations.set(memory, [...history, { request: current.requests.join('\n\n'), reply }].slice(-4)); current.progress.finish(reply); publish(target, reply, false, current.progress.steps(), current.progress.spend, finished(current, true));
   }, e => {
     // A request the user stopped (to send another, say) stays in the chat's memory as stopped.
-    if (controller.signal.aborted) conversations.set(memory, [...history, { request: text, reply: '(Stopped by the user before it finished. Changes made until then stay.)' }].slice(-4));
+    if (controller.signal.aborted) conversations.set(memory, [...history, { request: current.requests.join('\n\n'), reply: '(Stopped by the user before it finished. Changes made until then stay.)' }].slice(-4));
+    if (current.next && controller.signal.aborted) return; // a message took its place (follow)
+    current.reply = e.message; current.refused = !!e.action;
     // The agent's error can quote its own output: analytics get only a fixed message.
-    publish(target, e.message, true, current.progress.steps(), current.progress.spend, finished(current, false, 'the agent stopped with an error'));
+    if (e.action === 'sign-in') emit('account-refused');
+    publish(target, e.message, true, current.progress.steps(), current.progress.spend, finished(current, false, 'the agent stopped with an error'), e.action);
   }).finally(() => {
-    attachments.release(current.attachmentBatch); jobs.delete(current); emitStatus();
+    // A message that came as it ended starts a request of its own; not after Stop, or a refusal that would only come again.
+    const left = controller.signal.aborted || current.refused ? [] : current.inbox.take();
+    if (left.length) current.next = { texts: left.map(x => x.text), ids: left.map(x => x.id), late: true };
+    jobs.delete(current); current.end();
+    if (current.next) void follow(current).catch(() => {}); else { attachments.release(current.attachmentBatch); emitStatus(); }
+    if (cloud) void loadBalance();
     const held = heldNotes.get(target.key); heldNotes.delete(target.key);
     for (const text of held || []) note(target.key, text);
   });
+}
+
+// ---- a message sent into a chat that is working ----
+// The working screen's state between two statuses, at most four times a second.
+const workTimers = new WeakMap();
+function emitWork(job) {
+  if (workTimers.has(job)) return;
+  const send = () => { if (jobs.has(job)) emit('work', { id: job.id, work: job.progress.work }); };
+  send();
+  workTimers.set(job, setTimeout(() => { workTimers.delete(job); if (job.shown !== job.progress.work) { job.shown = job.progress.work; emitWork(job); } }, 250));
+  job.shown = job.progress.work;
+}
+// An answer in the middle of a run (or the steps of one that was stopped for a message): the window puts it before the
+// messages it doesn't answer.
+function answered(job, text, ids = []) {
+  const waiting = ids.length ? ids : job.inbox.ids();
+  if (text) job.progress.finish(text);
+  emit('answer', { target: job.target.displayKey || job.target.key, chat: job.chat, text, steps: job.progress.split(), before: waiting, ...(!job.cloud && job.progress.spend ? { usage: job.progress.spend } : {}) });
+}
+// BeeDazzle AI takes it into the work that is running; Claude Code and Codex are stopped and go on with it.
+// False: the chat isn't working any more, so the message is a request like any other.
+async function sendInto(m) {
+  const job = typeof m.chat === 'string' && [...jobs].find(j => j.chat === m.chat);
+  if (!job) return false;
+  if (typeof m.text !== 'string' || !m.text.trim() || m.text.length > 8000) throw new Error('Write a request up to 8,000 characters.');
+  const files = Array.isArray(m.files) ? m.files : [], id = typeof m.message === 'string' ? m.message : '';
+  if (files.length) await Promise.race([job.ready, job.done]);
+  const more = files.length ? await attachments.extend(job.attachmentBatch, files) : { list: [], images: [] };
+  if (!jobs.has(job) || job.controller.signal.aborted && !job.next) { await job.done; return false; }
+  if (job.cloud) {
+    if (!job.inbox.add({ id, text: m.text, content: addedRequest({ text: m.text, files: more.list, images: more.images }) })) { await job.done; return false; }
+    job.requests.push(m.text);
+  } else {
+    job.next = { texts: [...(job.next?.texts || []), m.text], ids: [...(job.next?.ids || []), id] };
+    job.controller.abort();
+  }
+  job.added++; job.progress.event({ type: 'message' });
+  return true;
+}
+// The run after one that ended with messages waiting. `early`: that one was still getting ready.
+async function follow(job, early = false) {
+  const { texts, ids, late } = job.next, target = { ...job.target }, stopped = !late;
+  if (stopped && !early) answered(job, '', ids);
+  else if (late) emit('fresh', { target: target.displayKey || target.key, chat: job.chat });
+  if (!stopped) target.history = [...(target.history || []), { request: job.requests.filter(t => !texts.includes(t)).join('\n\n'), reply: job.reply || '' }].slice(-4);
+  const spend = job.progress.spend, was = job.earlier;
+  const spent = { steps: (was?.steps || 0) + job.progress.calls, tokens: (was?.tokens || 0) + (spend?.tokens || 0), ...(Number.isFinite(spend?.usd) ? { usd: (was?.usd || 0) + spend.usd } : {}) };
+  try {
+    await ask(target, texts.join('\n\n'), job.choice[0], [], job.choice[1], job.choice[2], job.from, job.chat,
+      stopped ? { stopped, requests: job.requests, started: job.started, added: job.added, spent, batch: job.attachmentBatch } : { batch: job.attachmentBatch });
+  } catch (e) { publish(target, e.message, true); }
 }
 
 async function readText(req, limit = 2_000_000) {
@@ -291,22 +432,14 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' || req.method === 'DELETE') return json(res, 405, { error: 'Stateless JSON transport.' });
       if (req.method !== 'POST') return json(res, 405, { error: 'POST required.' });
       const message = await readJSON(req);
-      if (message?.method === 'initialize') active.progress.stage('Agent connected; preparing the change');
-      const result = await rpc(message, (name, args, about) => active.progress.tool(name, () => {
-        if (!jobs.has(active) || active.controller.signal.aborted) throw new Error('This job has ended.');
-        if (ATTACHMENT_TOOLS.some(t => t.name === name)) return attachments.invoke(active.attachmentBatch, name, args);
-        if (name === IMAGE_BACKGROUND_TOOL.name) return saveAttachedBackground(active.target, args, active.attachmentBatch).then(r => noteChange(active.target, name, args, r));
-        return scopedCall(active.target, name, args).then(r => noteChange(active.target, name, args, r));
-      }, { ...args, ...about }), isDirect(active.target)
-        ? { tools: [...DIRECT_TOOLS, ...ATTACHMENT_TOOLS], instructions: DIRECT_INSTRUCTIONS + ' ' + ATTACHMENT_INSTRUCTIONS }
-        : isMacApp(active.target.key) ? { tools: pinnedMacTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'jvm' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : isGenericApp(active.target.key) || active.target.key.endsWith(':installed') ? { tools: pinnedGenericTools(active.nativeContext?.runtime), instructions: active.nativeContext?.runtime === 'native' ? active.nativeContext.instructions + ' ' + ATTACHMENT_INSTRUCTIONS : CONNECTED_INSTRUCTIONS } : { tools: [...(active.target.kind === 'browser' ? PAGE_TOOLS : TOOLS), ...ATTACHMENT_TOOLS, ...(active.target.kind === 'browser' ? [] : [IMAGE_BACKGROUND_TOOL])], instructions: ATTACHMENT_INSTRUCTIONS });
+      const result = await jobRpc(active, message);
       return json(res, result ? 200 : 202, result);
     }
     const text = req.method === 'POST' ? await readText(req, url.pathname === '/ext/result' ? 24_000_000 : undefined) : ''; // a full-page screenshot
     if (!extensionOrigin || extensionOrigin !== state.browser?.origin || !(equalSecret(req.headers.authorization, `Bearer ${state.browser?.token}`) || signs.check(state.browser?.token, { method: req.method, path: url.pathname + url.search, headers: req.headers, body: text }))) return json(res, 401, { error: 'Connect the BeeDazzle extension to the BeeDazzle app.' });
     if (signs.nonce(req.headers)) res.proves = { token: state.browser.token, nonce: signs.nonce(req.headers) };
     browserSeen = Date.now();
-    if (url.pathname === '/ext/poll' && req.method === 'GET') { await loadCatalog(); return json(res, 200, { commands: relay.poll(), busy: jobs.size > 0, browserBusy: [...jobs].some(j => isExtension(j.target)), runs: [...jobs].filter(j => isExtension(j.target)).map(runInfo), agentReady: agents.some(a => a.ready), agent: state.agent, agents: extAgents() }); }
+    if (url.pathname === '/ext/poll' && req.method === 'GET') { await loadCatalog(); return json(res, 200, { commands: relay.poll(), busy: jobs.size > 0, browserBusy: [...jobs].some(j => isExtension(j.target)), runs: [...jobs].filter(j => isExtension(j.target)).map(runInfo), agentReady: cliAgents().some(a => a.ready), agent: panelAgent(), agents: extAgents() }); }
     if (req.method !== 'POST') return json(res, 405, { error: 'POST required.' });
     const body = parsed(text);
     if (url.pathname === '/ext/result') { relay.result(body.id, body.result); return json(res, 200, { ok: true }); }
@@ -318,7 +451,7 @@ const server = http.createServer(async (req, res) => {
       const origin = targetOrigin(body.url);
       if (origin === 'null') throw new Error('The BeeDazzle app only changes HTTP and HTTPS websites.');
       // The agent picked in the extension, with the model and thinking level picked for it there.
-      const agent = agents.find(a => a.name === state.agent && a.ready) || agents.find(a => a.ready), choice = agent ? choiceOf(agent.name) : {};
+      const agent = cliAgents().find(a => a.name === panelAgent() && a.ready) || cliAgents().find(a => a.ready), choice = agent ? choiceOf(agent.name) : {};
       // Each of the panel's chats has its own memory of earlier requests; an older extension sends no chat.
       const chat = typeof body.chat === 'string' && /^[\w-]{1,64}$/.test(body.chat) ? body.chat : '';
       // What the panel sends along counts when the chat is new here, or went on with a cloud model since.
@@ -333,7 +466,7 @@ const server = http.createServer(async (req, res) => {
     // The extension's agent picker: the agent is the same choice as the app's own; the model and thinking
     // level (both optional) are kept per agent for requests from the extension.
     if (url.pathname === '/ext/agent') {
-      if (!agents.some(a => a.name === body.name && a.ready)) throw new Error('That agent isn’t signed in on this computer.');
+      if (!cliAgents().some(a => a.name === body.name && a.ready)) throw new Error('That agent isn’t signed in on this computer.');
       const label = AGENTS[body.name]?.label || 'This agent', models = catalog[body.name] || [];
       if (body.model !== undefined && (typeof body.model !== 'string' || !models.some(m => m.id === body.model))) throw new Error(`${label} can’t use that model. Choose one from the list.`);
       const model = body.model ?? choiceOf(body.name).model, chosen = models.find(m => m.id === model);
@@ -341,12 +474,13 @@ const server = http.createServer(async (req, res) => {
         if (typeof body.effort !== 'string' || !Object.hasOwn(EFFORT_LABELS, body.effort)) throw new Error('That isn’t a thinking level. Choose one from the list.');
         if (!chosen?.efforts.includes(body.effort)) throw new Error(chosen?.efforts.length ? `${chosen.label} can’t think at the ${EFFORT_LABELS[body.effort]} level. Choose one from the list.` : `${chosen?.label || 'This model'} has no thinking levels to choose from.`);
       }
-      state.agent = body.name;
+      // Someone who picked BeeDazzle AI in the app keeps it there.
+      if (state.agent === 'beedazzle') state.panelAgent = body.name; else state.agent = selected = body.name;
       // A level is kept even when the next model lacks it, so switching back restores it.
       if (body.model !== undefined) state.models = { ...state.models, [body.name]: body.model };
       if (body.effort !== undefined) state.efforts = { ...state.efforts, [body.name]: body.effort };
       await persist(); emitStatus();
-      return json(res, 200, { ok: true, agent: state.agent, ...choiceOf(state.agent) });
+      return json(res, 200, { ok: true, agent: panelAgent(), ...choiceOf(panelAgent()) });
     }
     // Stops one chat's request, or (an older extension, no chat) every request from the browser.
     if (url.pathname === '/ext/cancel') {
@@ -383,15 +517,16 @@ lines.on('line', async line => {
     else if (m.type === 'export-connection') emit('agent-export', await connections.export(m.id));
     else if (m.type === 'revoke-connection') { await connections.revoke(m.id); requests.revoke(m.id); }
     else if (m.type === 'connections') connections.status();
-    else if (m.type === 'agents') { agents = await detectAgents(); await loadCatalog(true); if (!agents.some(a => a.name === state.agent && a.ready)) state.agent = agents.find(a => a.ready)?.name || 'codex'; emitStatus(); }
-    else if (m.type === 'select-agent') { if (!['codex', 'claude'].includes(m.name)) throw new Error('Unknown agent.'); state.agent = m.name; await persist(); emitStatus(); }
+    else if (m.type === 'agents') { await refreshAgents(); await loadBalance(); }
+    else if (m.type === 'account') await reloadAccount();
+    else if (m.type === 'select-agent') { if (!Object.hasOwn(AGENTS, m.name)) throw new Error('Unknown agent.'); state.agent = selected = m.name; await persist(); emitStatus(); }
     else if (m.type === 'restore-browser') {
       // Background attempts must never open setup, launch a browser or interrupt another request.
       await direct.restore(m.browser, m.browserPID).catch(() => {});
     }
-    else if (m.type === 'ask-browser') { await ask({ ...await resolveBrowser(m.browser, m.browserPID), ...windowChat(m, false) }, m.text, m.agent, m.files, m.model, m.effort, fromOf(m)); if (m.requestID) emit('request-result', { id: m.requestID }); }
+    else if (m.type === 'ask-browser') { if (!m.into || !await sendInto(m)) { if (m.into) emit('fresh', { target: CHROME_APP, chat: m.chat }); await ask({ ...await resolveBrowser(m.browser, m.browserPID), ...windowChat(m, false) }, m.text, m.agent, m.files, m.model, m.effort, fromOf(m), chatOf(m)); } if (m.requestID) emit('request-result', { id: m.requestID }); }
     else if (m.type === 'undo-browser') { const target = await resolveBrowser(m.browser, m.browserPID), result = await pageCall(target, 'undo', {}); if (result.isError) throw new Error(result.content); emit('reply', { target: target.displayKey, text: result.content }); }
-    else if (m.type === 'ask') { requireBrowserExtension(m.target); assertTarget(m.target); await ask({ kind: 'native', key: m.target, ...windowChat(m, true) }, m.text, m.agent, m.files, m.model, m.effort, fromOf(m)); if (m.requestID) emit('request-result', { id: m.requestID }); }
+    else if (m.type === 'ask') { requireBrowserExtension(m.target); assertTarget(m.target); if (!m.into || !await sendInto(m)) { if (m.into) emit('fresh', { target: m.target, chat: m.chat }); await ask({ kind: 'native', key: m.target, ...windowChat(m, true) }, m.text, m.agent, m.files, m.model, m.effort, fromOf(m), chatOf(m)); } if (m.requestID) emit('request-result', { id: m.requestID }); }
     else if (m.type === 'queue-request') {
       connections.active(m.connection, isMacApp(m.target) || isGenericApp(m.target) ? m.target : m.target.split(':')[0]);
       const browserTarget = isBrowserApp(m.target) ? await resolveBrowser(m.target, m.browserPID) : null;
@@ -418,7 +553,7 @@ lines.on('line', async line => {
       assertOriginalWindowTool('save_panel');
       emit('reply', { target: m.app, text: 'Your sample notes panel is ready. Save a note, switch apps, then come back. Undo removes the panel.' });
     }
-    else if (m.type === 'enable-app') { if (runningOn(m.app)) throw new Error('Stop the request working on this app first.'); await installed.enable(m.app, { name: m.name }); }
+    else if (m.type === 'enable-app') { if (runningOn(m.app)) throw new Error('Stop the request working on this app first.'); try { await installed.enable(m.app, { name: m.name, closed: m.closed === true }); } catch (e) { if (!e.open) throw e; emit('app-open', { app: m.app }); } }
     else if (m.type === 'disable-app') { if (runningOn(m.app)) throw new Error('Stop the request working on this app first.'); await installed.disable(m.app); }
     else if (m.type === 'refresh-apps') { await installed.refresh(); }
     else if (m.type === 'loaded') { assertDemoTarget(m.target); const r = await mods.reapply(m.target); if (r.isError) emit('error', { text: r.content }); }
@@ -444,7 +579,7 @@ lines.on('line', async line => {
     else if (m.type === 'undo') { assertTarget(m.target); if (installed.isNative(m.target)) await injection.serial(() => injection.undoMods(m.target)); else await mods.undo(modsTarget(m.target)); noteChange(m.target, 'undo'); emit('reply', { target: m.target, text: 'Undid the last change.' }); }
     else if (m.type === 'preset') { assertDemoTarget(m.target); await mods.change(m.target, 'save_mod', preset(m.target, m.name)); emit('reply', { target: m.target, text: 'Applied. Undo brings back the previous look.' }); }
     else if (m.type === 'reset') { assertTarget(m.target); if (installed.isNative(m.target)) await injection.clearMods(m.target); else await mods.reset(modsTarget(m.target)); noteChange(m.target, 'reset'); emit('reply', { target: m.target, text: 'Restored the original look. Undo brings your changes back.' }); }
-    else if (m.type === 'cancel') { for (const j of jobs) if (m.runID ? j.id === m.runID : !m.target || (j.target.displayKey || j.target.key) === m.target) j.controller.abort(); } // one app's request, or (no target) all
+    else if (m.type === 'cancel') { for (const j of jobs) if (m.runID ? j.id === m.runID : !m.target || (j.target.displayKey || j.target.key) === m.target) { j.next = null; j.controller.abort(); } } // one app's request, or (no target) all
   } catch (e) {
     // Only the message's type: the error can name apps or paths. A request counts its own failures (ask).
     if (/^[a-z-]{1,40}$/.test(m?.type || '') && !m.type.startsWith('ask')) analytics.track('error', { type: 'command', message: `${m.type} failed` });
@@ -480,11 +615,12 @@ function requestAbout(target, agent, files, model, effort, from) {
 }
 // A request ended. The app's own are counted here; the extension's get these numbers in their reply.
 function finished(current, ok, problem) {
-  const spend = current.progress.spend, stopped = current.controller.signal.aborted;
-  const stats = { seconds: Math.round((Date.now() - current.started) / 1000), steps: current.progress.calls, ...(spend ? { tokens: spend.tokens } : {}),
+  const was = current.earlier, now = current.progress.spend, spend = was?.tokens || now ? { tokens: (was?.tokens || 0) + (now?.tokens || 0), usd: Number.isFinite(now?.usd) || Number.isFinite(was?.usd) ? (was?.usd || 0) + (now?.usd || 0) : undefined } : null;
+  const stopped = current.controller.signal.aborted && !ok;
+  const stats = { seconds: Math.round((Date.now() - current.started) / 1000), steps: (was?.steps || 0) + current.progress.calls, ...(spend ? { tokens: spend.tokens } : {}),
     ...(Number.isFinite(spend?.usd) ? { cost_usd: Math.round(spend.usd * 1e6) / 1e6 } : {}), stopped };
   if (!current.about) return stats;
-  analytics.track('request_finished', { ...current.about, ok, ...stats });
+  analytics.track('request_finished', { ...current.about, ok, ...stats, added: current.added });
   if (problem && !stopped) analytics.track('error', { type: 'request', message: problem });
 }
 // A change saved, switched, removed or undone in an app. Websites' changes are the extension's to count.
@@ -506,5 +642,5 @@ async function monitorApps() {
   if (!stopping) setTimeout(monitorApps, 2000).unref();
 }
 void monitorApps();
-agents = await detectAgents(); await loadCatalog(true); if (!agents.some(a => a.name === state.agent && a.ready)) state.agent = agents.find(a => a.ready)?.name || 'codex'; emitStatus();
+await refreshAgents(); void loadBalance();
 setInterval(emitStatus, 5000).unref();

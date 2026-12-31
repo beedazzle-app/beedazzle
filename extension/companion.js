@@ -1,6 +1,7 @@
 import { execTool, modsFor, modSummary, activeTab, editable, undoLatest, loaded } from './actions.js';
 import { getMods } from './shared.js';
 import { track } from './analytics.js';
+import { MODE_SETTING_KEYS, startMode } from './providers.js';
 export const COMPANION = 'http://127.0.0.1:8798';
 const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
 async function signed(token, parts) {
@@ -133,15 +134,15 @@ export async function startApp() {
 // only until the app's own requests are done.
 let polling = false;
 const working = (data) => data.browserBusy !== false && (Array.isArray(data.runs) ? data.runs.length > 0 : !!data.busy);
-export async function companionLoop({ status, reply, tool }) {
+export async function companionLoop({ status, reply, tool, before }) {
   if (polling) return;
   polling = true;
   let missed = 0, shared = false, left = 0;
   try {
     while (true) {
-      const { brain, companionToken } = await chrome.storage.local.get(['brain', 'companionToken']);
-      if (brain && brain !== 'companion' && !left) return;
-      if (!companionToken) { await status({ mode: 'companion', connected: false, agentListening: false, notice: 'Open the BeeDazzle app on this computer, then click Connect.' }); return; }
+      const s = await chrome.storage.local.get(MODE_SETTING_KEYS);
+      if (startMode(s) !== 'companion' && !left) return;
+      if (!s.companionToken) { await status({ mode: 'companion', connected: false, agentListening: false, notice: 'Open the BeeDazzle app on this computer, then click Connect.' }); return; }
       try {
         const data = await companionFetch('/ext/poll');
         missed = 0;
@@ -151,8 +152,9 @@ export async function companionLoop({ status, reply, tool }) {
         for (const c of data.commands || []) {
           if (c.kind === 'reply') { await reply(c.text, !!c.error, c.chat, c.stats); continue; }
           let result;
+          if (c.name !== '__current_tab') before?.(c);
           try { result = await (c.name === '__current_tab' ? currentBrowserTarget() : scopedBrowserCall(c)); } catch (e) { result = { content: e.message, isError: true }; }
-          if (c.name !== '__current_tab') await tool(c, result);
+          if (c.name !== '__current_tab') result = (await tool(c, result)) ?? result;
           await companionFetch('/ext/result', { id: c.id, result });
         }
       } catch (e) {
@@ -170,7 +172,9 @@ export async function companionLoop({ status, reply, tool }) {
 export function earlier(log) {
   const pairs = [];
   for (const e of log) {
-    if (e.type === 'user') pairs.push({ request: e.text, reply: '' });
+    // A message sent into a request that was still being worked on belongs to it.
+    if (e.type === 'user' && e.joined && pairs.length && !pairs.at(-1).reply) pairs.at(-1).request += `\n\n${e.text}`;
+    else if (e.type === 'user') pairs.push({ request: e.text, reply: '' });
     else if (e.type === 'reply' && pairs.length && !pairs.at(-1).reply) pairs.at(-1).reply = e.text;
   }
   pairs.pop(); // the request being sent now

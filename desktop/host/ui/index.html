@@ -121,8 +121,8 @@
                 <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
               </button>
             </span>
-            <button id="stop" class="send stop" type="button" aria-label="Stop" hidden>
-              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5"/></svg>
+            <button id="stop" class="stop" type="button" hidden>
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.5"/></svg>Stop
             </button>
             <button id="send" class="send" type="submit" aria-label="Send">
               <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5v-11M5 9.5l5-5 5 5"/></svg>
@@ -143,7 +143,7 @@
             <p id="account-state" class="state-line"></p>
             <div id="account-actions" class="card-actions"></div>
           </div>
-          <p class="fine">Your changes to websites sync to every browser signed in to your BeeDazzle account. Dictation and mods from beedazzle.app use it too. Changes to apps, and your chats, stay on this computer unless you share a change.</p>
+          <p class="fine">Your changes to websites sync to every browser signed in to your BeeDazzle account. Dictation and mods from beedazzle.app use it too. BeeDazzle AI’s chats go through our server and are kept on your Usage page. Changes to apps stay on this computer unless you share one.</p>
         </section>
 
         <section class="setting" aria-labelledby="ext-title">
@@ -151,14 +151,19 @@
           <ul id="ext-state" class="rows links"></ul>
           <ol id="ext-steps" class="steps">
             <li>Add BeeDazzle to Chrome from the <button id="open-extension-store" class="link" type="button">Chrome Web Store</button>.</li>
-            <li>Keep this app open: the page that opens in Chrome connects to it by itself.</li>
+            <li>Sign in on the page that opens. For your own agent, click <b>I use Claude Code or Codex</b> there instead: it connects to this app.</li>
           </ol>
         </section>
 
         <section class="setting" aria-labelledby="agents-title">
           <div class="setting-head"><h2 id="agents-title">Agents</h2><button id="agents-refresh" class="button small" type="button">Check again</button></div>
-          <p class="fine">BeeDazzle runs the agent you already use, with your own subscription. No API key.</p>
+          <p class="fine">BeeDazzle AI uses your BeeDazzle account. Claude Code and Codex use your own subscription. No API key.</p>
           <ul id="agent-list" class="rows links"></ul>
+          <div id="cloud-model-row" class="setting-row" hidden>
+            <span id="cloud-model-title" class="state-line">BeeDazzle AI’s model</span>
+            <button id="cloud-model" class="button small" type="button" aria-haspopup="menu" aria-labelledby="cloud-model-title cloud-model-label" popovertarget="cloud-model-menu"><span id="cloud-model-label"></span><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg></button>
+            <div id="cloud-model-menu" class="menu glide" role="menu" aria-labelledby="cloud-model-title" popover></div>
+          </div>
         </section>
 
         <section class="setting" aria-labelledby="connect-title">

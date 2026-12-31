@@ -41,12 +41,19 @@ const keyName = (m) => (m.provider === 'openai' ? 'OpenAI' : 'Anthropic');
 // Dollars left, rounded down to the cent: never more than there is.
 const centsLeft = (c) => Math.floor(Math.max(0, c.left_usd || 0) * 100 + 1e-6) / 100;
 
-/** Whether this model runs on free credits that are gone (used up, or all given out before this account had any). */
+/** Whether this model runs on free credits that are gone (used up, or none for this account). */
 export function outOfCredits(balance, model) {
   const c = balance?.credits;
   if (!c || modelIn(balance, model)?.via === 'own_key') return false;
   return c.granted ? !(c.left_usd > 0) : !(c.spots_left > 0);
 }
+
+/** Whether paid plans are on: only then does the server say what the account has paid for. */
+export const plansOn = (balance) => !!balance?.paid;
+const payer = (balance) => !!balance?.paid && balance.paid.plan !== 'free';
+
+/** That they are gone, in a sentence. */
+export const usedUpText = (balance) => (payer(balance) ? 'Your credits are used up.' : balance?.credits?.granted ? 'Your free credits are used up.' : 'This account has no free credits.');
 
 /**
  * The credits in a few words, for the model in use: "$7.42 left" (rounded down to the cent), "Less than
@@ -62,7 +69,7 @@ export function creditsText(balance, model) {
   if (!c.granted) return c.spots_left > 0 ? (c.grant_usd ? `${dollars(c.grant_usd)} in free credits` : 'Free credits to start') : 'No free credits left';
   const left = centsLeft(c);
   if (left >= 0.01) return `${dollars(left)} left`;
-  return c.left_usd > 0 ? 'Less than 1¢ left' : 'Free credits used up';
+  return c.left_usd > 0 ? 'Less than 1¢ left' : payer(balance) ? 'Credits used up' : 'Free credits used up';
 }
 
 /** The same in a sentence, for Advanced settings. */
@@ -73,12 +80,13 @@ export function creditsSentence(balance, model) {
   if (balance.available === false) return 'BeeDazzle AI isn’t available right now.';
   const c = balance.credits || {};
   if (!c.granted) {
-    if (!(c.spots_left > 0)) return 'BeeDazzle AI’s free credits have all been given out.';
-    return c.grant_usd ? `Your first request comes with ${dollars(c.grant_usd)} of free credits, while they last.` : 'Your first request comes with free credits, while they last.';
+    if (!(c.spots_left > 0)) return usedUpText(balance);
+    return c.grant_usd ? `Your first request comes with ${dollars(c.grant_usd)} of free credits.` : 'Your first request comes with free credits.';
   }
   const left = centsLeft(c);
+  if (payer(balance)) return left >= 0.01 ? `${dollars(left)} of credits left.` : c.left_usd > 0 ? 'Less than 1¢ of credits left.' : usedUpText(balance);
   if (left >= 0.01) return `${dollars(left)} of your ${c.grant_usd ? `${dollars(c.grant_usd)} ` : ''}free credits left.`;
-  return c.left_usd > 0 ? 'Less than 1¢ of your free credits left.' : 'Your free credits are used up.';
+  return c.left_usd > 0 ? 'Less than 1¢ of your free credits left.' : usedUpText(balance);
 }
 
 /** AI inside changes (change-ai.js): what the account has left, in a sentence. Empty while it isn't known. */
