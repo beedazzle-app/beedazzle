@@ -822,18 +822,18 @@ async function buildStore(display, pack, signal, book, changed, notice, covers) 
         x = right; y = axis; z = up;
         center = target.map((v,i) => v - up[i] * 0.46 * (1 - fade(transfer, 0, 0.215)) - 0.066 * right[i]);
       }
-      const pull = ease(transfer, 0.19, 0.455);
-      center = center.map((v,i) => v - pull * (0.39 * x[i] + 0.25 * z[i]));
     }
     if (!atPlatter()) {
-      gl.uniformMatrix4fv(u.pose, false, appendPose(x, y, z, center));
+      // Only the sleeve is pulled away. The disc waits behind its front, and comes to the lens once it is clear of it.
+      gl.uniformMatrix4fv(u.pose, false, appendPose(x, y, z, carry
+        ? center.map((v,i) => v - ease(transfer, 0.19, 0.455) * (0.39 * x[i] + 0.25 * z[i])) : center));
       gl.drawArrays(gl.TRIANGLES, 0, 36);
     }
     if (lift > 0.659) {
       const draw = 0.178 * ease(lift, 0.66, 1);
       let pos = center.map((v, i) => v + x[i] * draw + y[i] * 0.0082);
       if (carry) {
-        const reach = ease(transfer, 0.196, 0.441);
+        const reach = ease(transfer, 0.3, 0.49);
         const seat = ease(transfer, 0.59, 0.883);
         pos = mix3(mix3(pos, target, reach), [-0.053, 11.571, 1.0553], seat);
         x = mix3(mix3(x, right, reach), [1, 0, 0], seat);
