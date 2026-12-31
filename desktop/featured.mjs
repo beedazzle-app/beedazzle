@@ -15,6 +15,7 @@ const previousWeb = {
     '0b5dbe276c2d330a55d852a245db4f086ab57b9ca233878348b846a5088af362', '81dc8e17c0fd79c469e1b1fb5984a29d2532629c52788a96821fed64e6a23020',
     '5ca29ea4842d87d83ae2d04d342a484e359fcfa4ed74c8400505be95f0cbf00f'],
   orbit: previousGarden,
+  pollinate: ['628537aaef1704f4bc82ff417f12f315592ec8a36891ee7427397f22c65b369b'],
 };
 function previousRelease(key, saved, item) {
   if (!saved?.id || saved.name !== item.name || saved.enabled === false || !previousWeb[key]) return false;
