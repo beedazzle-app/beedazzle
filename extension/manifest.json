@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "BeeDazzle: change any website with AI",
   "short_name": "BeeDazzle",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Say what you want different on a website and AI changes it for you: hide, restyle, fix or add things. Your changes stay.",
   "homepage_url": "https://beedazzle.app",
   "minimum_chrome_version": "135",

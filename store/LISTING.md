@@ -30,7 +30,7 @@ over by themselves. A new extension version goes out by uploading its `--store` 
 
 ## Package
 
-Upload `dist/beedazzle-0.15.0.zip`. Name, summary, version and icons come from the manifest.
+Upload `dist/beedazzle-0.15.1.zip`. Name, summary, version and icons come from the manifest.
 The name says what BeeDazzle does ("BeeDazzle: change any website with AI") because people search the store and Google
 for that, not for "BeeDazzle"; `short_name` keeps it "BeeDazzle" where Chrome has little room.
 
