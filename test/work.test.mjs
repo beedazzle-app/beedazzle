@@ -198,16 +198,17 @@ for (const [provider, model, reply] of [['anthropic', 'claude-haiku-5-5', claude
   for (const [how, parts] of [['bit by bit', pieces], ['in one lump', [JSON.stringify(mod)]]]) {
     test(`${provider}: a change that is written ${how}`, async () => {
       let round = 0;
-      const events = [], ran = [];
+      const events = [], ran = [], from = performance.now();
       await runChat({
         provider, Anthropic, apiKey: 'k', model, messages: [{ role: 'user', content: 'pink' }], fetch: async () => sse(reply(round++ ? null : parts)),
         execTool: async (name, input) => { ran.push(input); return { content: '{}' }; }, onEvent: (ev) => events.push(ev),
       });
+      const most = Math.floor((performance.now() - from) / 250) + 2; // four times a second, the first and the last: a slow computer takes longer
       assert.deepEqual(ran, [mod]);
       const kinds = events.map((e) => e.type).filter((t) => t !== 'usage'), writing = events.filter((e) => e.type === 'writing');
       assert.equal(kinds[0], 'began');
       assert.deepEqual(written(writing.at(-1).input).cells, ['red', 'pink']);
-      assert.ok(how === 'in one lump' ? writing.length === 1 : writing.length >= 2 && writing.length <= 8, `${writing.length} times`);
+      assert.ok(how === 'in one lump' ? writing.length === 1 : writing.length >= 2 && writing.length <= most, `${writing.length} times, at most ${most}`);
       if (how === 'bit by bit') assert.ok(writing.some((e) => written(e.input).cells.length === 1), 'one rule, before the other');
       assert.ok(kinds.lastIndexOf('writing') < kinds.indexOf('tool'));
       assert.equal(kinds.at(-1), 'text');
