@@ -6,6 +6,7 @@
   <a href="https://chromewebstore.google.com/detail/beedazzle/jmoopafffmkmfelghfnokdpeinhifgba">Add to Chrome</a> &nbsp;·&nbsp;
   <a href="https://beedazzle.app/docs">Get the app</a> &nbsp;·&nbsp;
   <a href="https://beedazzle.app/mods">Mods</a> &nbsp;·&nbsp;
+  <a href="https://beedazzle.app/changelog">What's new</a> &nbsp;·&nbsp;
   <a href="https://www.youtube.com/watch?v=13FRU7EFRRs">Film</a>
 </h3>
 
