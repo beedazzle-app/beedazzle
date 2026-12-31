@@ -960,7 +960,8 @@ function onRequest(msg, sender, reply, menu) {
       // `start`: only start it (to pair); otherwise also wait for it to connect.
       return answer(msg.start ? startApp() : openApp());
     case 'beedazzle-open-panel':
-      return answer(tabFor().then((tab) => chrome.sidePanel.open({ windowId: tab.windowId })));
+      // The menu's click counts for this turn only: a wait before open(), even for a promise that is ready, and Chrome refuses.
+      return answer(menu ? chrome.sidePanel.open({ windowId: sender.tab.windowId }) : tabFor().then((tab) => chrome.sidePanel.open({ windowId: tab.windowId })));
   }
   return false;
 }

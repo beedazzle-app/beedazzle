@@ -232,6 +232,14 @@ try {
   assert.equal(store.session.bridgeStatus.mode, 'api', J(store.session.bridgeStatus));
   step('own-key mode reports ready once its provider has a key');
 
+  // Chrome opens the panel only in the turn of the click that asked: any wait before open() and it refuses.
+  const opened = [];
+  let clicked = true;
+  chrome.sidePanel.open = async (where) => { if (!clicked) throw new Error('sidePanel.open() may only be called in response to a user gesture.'); opened.push(where); };
+  const told = new Promise((res) => chrome.runtime.onMessage.fns.forEach((f) => f({ type: 'beedazzle-open-panel' }, { id: 'test', url: tab.url, tab }, res)));
+  clicked = false;
+  assert.deepEqual([await told, opened], [{ ok: true }, [{ windowId: 1 }]]);
+  step('the menu’s button opens the panel');
 
   console.log('all passed');
 } catch (e) {
