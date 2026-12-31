@@ -77,10 +77,13 @@ export function apiSettings(s = {}) {
   if (!CLAUDE_MODELS.some((m) => m.id === models.anthropic)) models.anthropic = CLAUDE_DEFAULT;
   const token = s.accountToken || s.cloudToken || '';
   // Someone signed in who hasn't picked a provider or kept a key of their own starts on BeeDazzle's AI.
-  const provider = PROVIDERS[s.provider] ? s.provider : token && !Object.values(keys).some(Boolean) ? 'beedazzle' : 'anthropic';
+  const provider = PROVIDERS[s.provider] ? s.provider : !Object.values(keys).some(Boolean) ? 'beedazzle' : 'anthropic';
   const api = (s.cloudApi || DEFAULT_API).replace(/\/$/, '');
   return { provider, keys, models, key: provider === 'beedazzle' ? token : keys[provider] || '', model: models[provider] || PROVIDERS[provider].fallbackModel, api, token };
 }
+
+/** Where requests go before anyone chose: the app for people who connected it, BeeDazzle AI for everyone else. */
+export const startMode = (s = {}) => (s.companionToken ? 'companion' : 'api');
 
 /** The website that goes with a BeeDazzle server: beedazzle.app for api.beedazzle.app, the development site for a local one. */
 export function webFor(api) {

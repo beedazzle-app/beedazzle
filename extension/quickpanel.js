@@ -9,7 +9,8 @@ import { userScriptsOn, openChat, forgetChat } from './shared.js';
 import { Dictation } from './dictate.js';
 import { renderMarkdown } from './markdown.js';
 import { track, analyticsOn, setAnalytics } from './analytics.js';
-import { PROVIDERS, API_SETTING_KEYS, apiSettings, beedazzleModels, addKeyUrl } from './providers.js';
+import { PROVIDERS, API_SETTING_KEYS, apiSettings, beedazzleModels, addKeyUrl, startMode } from './providers.js';
+import { ideasFor } from './ideas.js';
 import { aiAnswersText, loadBalance, creditsText, outOfCredits } from './credits.js';
 import { aiState, setAiAllowed, usesAi } from './change-ai.js';
 
@@ -67,7 +68,7 @@ async function refresh() {
   ]);
   ai = apiSettings(local);
   // A model picked just now counts at once: the background catches up in a moment.
-  status = { ...session.bridgeStatus, mode: MODES.includes(local.brain) ? local.brain : 'companion' };
+  status = { ...session.bridgeStatus, mode: MODES.includes(local.brain) ? local.brain : startMode(local) };
   appAgents = local.appAgents || {};
   linked = !!local.cloudToken;
   applyPick();
@@ -80,6 +81,7 @@ async function refresh() {
   paired = !!local.companionToken;
   renderSync(signedIn || !!local.cloudToken, session.syncState || {});
   // The mic asked to sign in first: once the sign-in lands, it carries on into dictation.
+  if (signedIn && ui.sendAfterSignIn) { ui.sendAfterSignIn = false; send().catch(showError); }
   if (signedIn && ui.micAfterSignIn) { ui.micAfterSignIn = false; toggleMic().catch(showError); }
   if (status.busy && !ui.busySince) ui.busySince = Date.now();
   if (!status.busy) ui.busySince = 0;
@@ -126,7 +128,7 @@ function renderLink() {
   else if (companion && paired) [text, open] = ['The BeeDazzle app is closed', true];
   else if (companion) text = 'Not connected to the BeeDazzle app';
   else if (ELSEWHERE[mode]) [text, state] = [`${status.connected ? 'Connected to' : 'Not connected to'} ${ELSEWHERE[mode]}`, status.connected ? 'on' : 'off'];
-  else if (beeAI()) [text, state] = ai.token ? ['Using BeeDazzle AI', 'on'] : ['Sign in to use BeeDazzle AI', 'off'];
+  else if (beeAI()) text = '';
   else if (mode === 'api') [text, state] = status.connected ? [`Using your ${PROVIDERS[ai.provider].name} API key`, 'on'] : ['No API key yet', 'off'];
   $('link').hidden = !text;
   $('link').dataset.state = state;
@@ -268,7 +270,7 @@ function toolGroup(g) {
   head.setAttribute('aria-expanded', String(open));
   head.innerHTML = running ? '<span class="spin"></span>' : ICON.chev;
   const n = g.entries.length;
-  head.append(el('span', 'text', running ? running.text : `${n} tool call${n === 1 ? '' : 's'}`));
+  head.append(el('span', 'text', running ? running.text : `${n} step${n === 1 ? "" : "s"}`));
   if (failed) head.append(el('span', 'failed', `· ${failed} failed`));
   head.addEventListener('click', () => { ui.open.has(g.id) ? ui.open.delete(g.id) : ui.open.add(g.id); renderThread(true); });
   box.append(head);
@@ -329,6 +331,13 @@ function offer(action, cls = 'small') {
     button.addEventListener('click', () => chrome.runtime.sendMessage({ type: 'beedazzle-account-link' }).catch(showError));
     return button;
   }
+  // Chrome's Allow User Scripts, asked for by the change that needs it; the request goes on once it is on.
+  if (action === 'scripts') {
+    const button = el('button', cls, 'Show me the switch');
+    button.type = 'button';
+    button.addEventListener('click', () => $('scripts').click());
+    return button;
+  }
   const link = el('a', cls, 'Add your own key');
   link.href = addKeyUrl(ai.api);
   link.target = '_blank';
@@ -381,6 +390,22 @@ function renderChats() {
   $('recent-list').replaceChildren(...recent.map((c) => chatRow(c, false)));
 }
 
+// With nothing asked yet: a few things to ask for on this site. One click asks.
+let ideasDrawn = '';
+function renderIdeas() {
+  const host = site(), list = host ? ideasFor(host) : [];
+  const key = JSON.stringify([host, list]);
+  if (key === ideasDrawn) return;
+  ideasDrawn = key;
+  $('ask-title').textContent = host ? 'What do you want to change?' : 'Open a website to change it';
+  $('ideas').replaceChildren(...list.map((text) => {
+    const b = el('button', 'idea', text);
+    b.type = 'button';
+    b.addEventListener('click', () => { $('prompt').value = text; grow(); send().catch(showError); });
+    return b;
+  }));
+}
+
 const clock = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
 
 // The clock counts from when the request was sent, so closing and reopening the panel keeps it.
@@ -392,6 +417,7 @@ function renderWorking() {
   $('working-text').textContent = opening ? 'Opening the BeeDazzle app' : 'Working';
   $('elapsed').textContent = here ? clock(Math.max(0, Math.round((Date.now() - (runOf(chatId).started || ui.busySince)) / 1000))) : '';
   $('empty').hidden = $('log').childElementCount > 0 || here || opening;
+  renderIdeas();
 }
 setInterval(() => { if (status.busy || status.runs?.length || status.opening) renderWorking(); }, 1000);
 
@@ -415,15 +441,18 @@ function renderDock() {
   const canOpen = companion && paired;
   // The app needs an agent signed in on the computer; the other modes say when they're ready
   // (own key: the chosen provider has a key; Cloud and the bridge: an agent is listening).
-  const ready = companion ? (app ? !!status.agentListening : canOpen) : !!status.connected && !!status.agentListening;
+  const ready = beeAI() || (companion ? (app ? !!status.agentListening : canOpen) : !!status.connected && !!status.agentListening);
   ui.scripts = userScriptsOn();
   // BeeDazzle's AI needs the BeeDazzle sign-in (or this browser's Cloud link). Without an app to use (or
   // an agent signed in on it), it is offered as the way in that needs no subscription or key.
-  const signInForAI = beeAI() && !ai.token;
+  const signInForAI = beeAI() && !ai.token && !!account.linking;
   const offerAI = companion && !ready;
   // The app row is the app's setup; every mode needs User Scripts for JavaScript mods. With the app the
   // account is only for dictation, so its row shows while a sign-in the mic started is waiting for approval.
-  $('setup').hidden = ui.scripts && (!companion || app || canOpen) && !account.linking && !signInForAI && !offerAI;
+  // Chrome's switch is asked for when a change needs it, not before.
+  const needScripts = !ui.scripts && !!status.needScripts;
+  $('setup').hidden = !needScripts && (!companion || app || canOpen) && !account.linking && !signInForAI && !offerAI;
+  $('row-scripts').hidden = !needScripts;
   $('row-bee').hidden = !offerAI;
   $('row-account').hidden = !signInForAI && (!companion || signedIn || !account.linking);
   $('row-app').hidden = !companion;
@@ -498,7 +527,9 @@ function inUse() {
   }
   if (status.mode === 'local') return { place: 'local', name: 'Your agent', from: 'Local bridge' };
   if (status.mode === 'cloud') return { place: 'cloud', name: 'Your agent', from: 'BeeDazzle account' };
-  const extra = beeAI() ? (ai.token ? creditsText(balance, ai.model) : '') : 'your own key';
+  // The credits show when they run low; Usage and the picker's list always have them.
+  const low = balance?.credits?.granted && balance.credits.left_usd < 1;
+  const extra = beeAI() ? (ai.token && low ? creditsText(balance, ai.model) : '') : 'your own key';
   return { place: 'cloud', name: labelOf(ai.model), from: beeAI() ? 'BeeDazzle AI' : PROVIDERS[ai.provider].name, extra, said: extra };
 }
 // The button: where the model runs, its name and the quiet word ("Opus 5.5 · High"), wrapping rather than cut off.
@@ -602,7 +633,15 @@ function renderModels(force = false) {
   const stop = rows.find((r) => r.getAttribute('aria-checked') === 'true') || rows[0];
   if (stop) stop.tabIndex = 0;
 
-  const parts = [tabs, models];
+  // Without the app there is nothing local to pick: one quiet row leads to it.
+  const simple = !paired && !agentList().length;
+  if (simple) {
+    const own = el('a', 'item own', 'Use Claude Code or Codex');
+    own.href = 'connect-app.html';
+    own.target = '_blank';
+    models.append(own);
+  }
+  const parts = simple ? [models] : [tabs, models];
   const { a, levels, at } = thinking();
   if (ui.tab === 'local' && levels.length) {
     const box = el('div', 'thinking');
@@ -849,6 +888,8 @@ $('undo').addEventListener('click', () => undoLatest(current).then((r) => { if (
 async function send() {
   const text = $('prompt').value.trim();
   if (!text || ui.sending) return;
+  // The first message signs in; it is sent once that is done.
+  if (beeAI() && !ai.token) { ui.sendAfterSignIn = true; return signInOrOut().catch((e) => { ui.sendAfterSignIn = false; throw e; }); }
   if (ui.dictation) { ui.dictation.h.onText = null; ui.dictation.stop(); }
   showError('');
   ui.sending = true;

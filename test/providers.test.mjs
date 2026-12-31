@@ -44,7 +44,7 @@ await check('settings: a pre-0.6 Claude key and model carry over', () => {
 await check('settings: the chosen provider, its key and model', () => {
   const s = apiSettings({ provider: 'openrouter', apiKeys: { openrouter: 'sk-or-1', anthropic: 'sk-ant-2' }, models: { openrouter: 'openai/gpt-5' } });
   assert.deepEqual([s.provider, s.key, s.model], ['openrouter', 'sk-or-1', 'openai/gpt-5']);
-  assert.equal(apiSettings({ provider: 'nope' }).provider, 'anthropic');
+  assert.equal(apiSettings({ provider: 'nope' }).provider, 'beedazzle');
   assert.equal(apiSettings({ provider: 'google' }).key, '');
 });
 
@@ -286,8 +286,9 @@ await check('BeeDazzle: someone signed in with no key of their own starts on it;
   assert.equal(apiSettings({ accountToken: TOKEN, provider: 'anthropic' }).key, '');
   assert.deepEqual([apiSettings({ accountToken: TOKEN, apiKey: 'sk-ant-old' }).provider, apiSettings({ accountToken: TOKEN, apiKey: 'sk-ant-old' }).key], ['anthropic', 'sk-ant-old']);
   assert.equal(apiSettings({ accountToken: TOKEN, apiKeys: { anthropic: 'sk-ant-1' } }).provider, 'anthropic');
-  // Not signed in: as before. Chosen but signed out: no key, so the panels ask to sign in.
-  assert.equal(apiSettings({}).provider, 'anthropic');
+  // Not signed in and no key of their own: BeeDazzle's AI too, with no key, so the panels ask to sign in. A kept key still wins.
+  assert.deepEqual([apiSettings({}).provider, apiSettings({}).key], ['beedazzle', '']);
+  assert.equal(apiSettings({ apiKey: 'sk-ant-old' }).provider, 'anthropic');
   assert.deepEqual([apiSettings({ provider: 'beedazzle' }).provider, apiSettings({ provider: 'beedazzle' }).key], ['beedazzle', '']);
 });
 
