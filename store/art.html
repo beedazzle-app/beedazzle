@@ -2,85 +2,74 @@
 <!--
   Chrome Web Store images, rendered by store/render.sh with headless Chrome. Pick one with ?a=<name>.
   Screenshots are 1280x800, the small promo tile 440x280, the marquee 1400x560, the icon 128x128.
-  The look is beedazzle.app's: a white page, black type, Fraunces headings with a stroke of honey
-  yellow behind a word, hairline browser frames, and the yellow B mark. The small tile is all honey,
-  so it stands out on the store's white page. Fraunces comes from the site's assets
-  (store/fonts), with Google Fonts as a fallback.
-  The pictures in them are store/shots, taken from real pages (LISTING.md, "Pictures").
+  The look: one strong color a picture, one huge line of Fraunces, black outlines as thick as the
+  bee-cat's, and a bee-cat joining in. The store shows screenshots at 640x400, so every line has to
+  read at half size. The pictures in them are store/shots, all real (LISTING.md, "Pictures").
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,100..900,0..100,0..1&display=block" />
 <style>
   @font-face { font-family: 'BD Fraunces'; src: url('fonts/Fraunces.ttf') format('truetype'); font-weight: 100 900; font-style: normal; }
-  :root { --page: #ffffff; --ink: #000000; --soft: #4b4b46; --line: #e4e4e0; --wash: #f8f8f5; --honey: #ffd739; --honey-edge: #e9c437;
-    --serif: 'BD Fraunces', 'Fraunces', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif; }
+  :root { --ink: #000; --honey: #ffd739; --pink: #f9b1b5; --lilac: #cfc3f7; --sky: #a9e4f7; --purple: #5b3fd1; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { background: transparent; }
-  body { font-family: var(--serif); font-optical-sizing: auto; font-variation-settings: 'opsz' 14, 'SOFT' 20, 'WONK' 0; -webkit-font-smoothing: antialiased; overflow: hidden; }
-  .frame { position: relative; overflow: hidden; background: var(--page); color: var(--ink); }
-  /* A pool of honey light behind the picture. */
-  .frame::before { content: ''; position: absolute; left: 50%; top: 30%; width: 110%; height: 120%; transform: translateX(-50%); background: radial-gradient(closest-side, rgba(255, 215, 57, 0.26), rgba(255, 215, 57, 0.08) 55%, transparent); pointer-events: none; }
-  .frame > * { position: relative; }
-  .frame > .cap, .frame > .window, .marquee > .text { position: absolute; }
-  h1, .tile p { font-family: var(--serif); font-weight: 500; font-variation-settings: 'opsz' 144, 'SOFT' 80, 'WONK' 1; letter-spacing: -0.045em; text-wrap: balance; }
-  /* A stroke of the highlighter behind a word, as the site marks text. */
-  mark { color: inherit; background: linear-gradient(transparent 56%, var(--honey) 56%, var(--honey) 90%, transparent 90%); padding: 0 0.06em; margin: 0 -0.06em; }
-  .shot { width: 1280px; height: 800px; }
-  .cap { left: 80px; right: 80px; top: 46px; text-align: center; }
-  .cap h1 { font-size: 56px; line-height: 1.04; }
-  .cap p { margin: 12px auto 0; max-width: 900px; text-wrap: balance; font-size: 20px; color: var(--soft); line-height: 1.45; letter-spacing: -0.015em; }
-  kbd { display: inline-block; font: inherit; font-size: 16px; line-height: 1.3; min-width: 26px; padding: 0 7px; border: 1px solid #d4d4ce; border-bottom-width: 2px; border-radius: 4px; background: #fff; color: var(--ink); text-align: center; position: relative; top: -2px; margin: 0 1px; }
-  /* A browser window as on the site's examples: three dots and the address. */
-  .window { left: 80px; top: 186px; width: 1120px; border-radius: 10px 10px 0 0; overflow: hidden; border: 1px solid var(--line); border-bottom: 0; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 30px 80px rgba(0, 0, 0, 0.14); }
-  .bar { position: relative; height: 34px; display: flex; align-items: center; justify-content: center; border-bottom: 1px solid var(--line); background: var(--wash); font-size: 14px; letter-spacing: -0.01em; color: var(--soft); }
-  .bar::before { content: ''; position: absolute; left: 14px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: #d9d9d4; box-shadow: 16px 0 #d9d9d4, 32px 0 #d9d9d4; }
-  .window img { display: block; width: 100%; }
-  .split .text { position: absolute; left: 80px; top: 0; bottom: 0; width: 500px; display: flex; flex-direction: column; justify-content: center; }
-  .split h1 { font-size: 58px; line-height: 1.02; }
-  .split p { margin-top: 22px; font-size: 24px; color: var(--soft); line-height: 1.4; letter-spacing: -0.015em; text-wrap: balance; }
-  .frame > .panel { position: absolute; right: 80px; top: 64px; width: 570px; height: 800px; border-radius: 10px 10px 0 0; overflow: hidden; border: 1px solid var(--line); border-bottom: 0; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 30px 80px rgba(0, 0, 0, 0.16); }
-  .panel img { display: block; width: 100%; }
-  .mark { display: block; flex: none; }
-  .word { font-family: var(--serif); font-weight: 600; font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 1; letter-spacing: -0.06em; line-height: 1; }
-  .brand { display: flex; align-items: center; gap: 14px; }
-  .tile { width: 440px; height: 280px; display: flex; flex-direction: column; justify-content: center; padding: 0 40px; background: var(--honey); }
-  .tile::before { display: none; }
-  .tile .word { font-size: 58px; }
-  .tile p { margin-top: 14px; font-size: 30px; line-height: 1.05; letter-spacing: -0.025em; }
-  .tile small { text-wrap: balance; display: block; margin-top: 12px; font-size: 15px; color: #2a2a26; line-height: 1.35; letter-spacing: -0.01em; }
-  .marquee { width: 1400px; height: 560px; }
-  .marquee::before { left: 74%; top: 10%; width: 70%; height: 150%; }
-  .marquee .text { left: 96px; top: 0; bottom: 0; width: 560px; display: flex; flex-direction: column; justify-content: center; }
-  .marquee .word { font-size: 40px; }
-  .marquee h1 { margin-top: 30px; font-size: 74px; line-height: 0.98; }
-  .marquee p { text-wrap: pretty; margin-top: 18px; font-size: 21px; color: var(--soft); line-height: 1.42; letter-spacing: -0.015em; }
-  .marquee .window { left: 700px; top: 76px; width: 820px; border-radius: 10px 0 0 0; border-right: 0; }
+  body { font-family: 'BD Fraunces', serif; -webkit-font-smoothing: antialiased; overflow: hidden; }
+  .frame { position: relative; overflow: hidden; width: 1280px; height: 800px; background: var(--bg, var(--honey)); color: var(--ink); }
+  .frame > * { position: absolute; }
+  h1 { font-weight: 560; font-variation-settings: 'opsz' 144, 'SOFT' 80, 'WONK' 1; letter-spacing: -0.045em; word-spacing: 0.07em; line-height: 0.95; }
+  .top { left: 0; right: 0; top: 46px; text-align: center; font-size: 91px; white-space: nowrap; }
+  .sub { font-size: 32px; font-weight: 450; letter-spacing: -0.02em; line-height: 1.25; }
+  /* A browser window: three dots and the address. */
+  .window { left: 70px; top: 176px; width: 1140px; height: 660px; border-radius: 18px 18px 0 0; overflow: hidden; background: #fff; box-shadow: 0 0 0 4px #000; }
+  .bar { position: relative; height: 44px; display: flex; align-items: center; justify-content: center; border-bottom: 4px solid #000; background: #fff; color: #000; font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+  .bar::before { content: ''; position: absolute; left: 20px; top: 13px; width: 14px; height: 14px; border-radius: 50%; background: #000; box-shadow: 22px 0 #000, 44px 0 #000; }
+  .view { position: relative; overflow: hidden; height: 100%; }
+  .view img, .view svg { position: absolute; left: 0; top: 0; display: block; }
+  .tag { right: 94px; background: #000; color: #fff; border-radius: 99px; padding: 7px 18px 9px; font-size: 24px; font-weight: 500; letter-spacing: -0.02em; line-height: 1; }
+  .mod { width: 368px; text-align: center; font-size: 25px; font-weight: 600; letter-spacing: -0.03em; white-space: nowrap; }
+  .mod img { display: block; width: 368px; height: 230px; margin-bottom: 12px; border-radius: 14px; box-shadow: 0 0 0 4px #000; }
+  .mod span { font-weight: 400; opacity: 0.75; }
+  .asked { left: 20px; top: 622px; width: 510px; border-radius: 28px; overflow: hidden; background: #fff; line-height: 0; box-shadow: 0 0 0 4px #000, 0 18px 40px rgba(0, 0, 0, 0.28); }
+  .asked img { width: 510px; }
   .icon { width: 128px; height: 128px; display: flex; align-items: center; justify-content: center; }
 </style>
 </head>
 <body>
-<template id="mark"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="3 3 34 34" width="SIZE" height="SIZE"><rect x="3" y="3" width="34" height="34" rx="9" fill="#ffd739"/><path fill="#000" d="M12 10h9c7 0 9 8 3 10 8 2 6 11-2 11H12zm6 4v5h3c3 0 3-5 0-5zm0 9v5h4c3 0 3-5 0-5z"/></svg></template>
 <div id="root"></div>
 <script>
-  const X = 'shots/'; // real pages and the real panel (LISTING.md, "Pictures")
-  const mark = (size) => document.getElementById('mark').innerHTML.replaceAll('SIZE', size);
-  const shot = (title, sub, img, address) => `<div class="frame shot"><div class="cap"><h1>${title}</h1><p>${sub}</p></div>
-    <div class="window"><div class="bar">${address}</div><img src="${X}${img}.webp"></div></div>`;
+  const X = 'shots/'; // real pages, the real panel and the bee-cats (LISTING.md, "Pictures")
+  const cat = (name, style) => `<img src="${X}cat-${name}.webp" alt="" style="${style}">`;
+  const page = (address, view, style = '') => `<div class="window" style="${style}"><div class="bar">${address}</div><div class="view">${view}</div></div>`;
+  const mod = (img, name, on, x, y) => `<div class="mod" style="left: ${x}px; top: ${y}px"><img src="${X}mod-${img}.webp" alt="">${name} <span>on ${on}</span></div>`;
+  const wide = (img) => `<img src="${X}${img}.webp" alt="" style="width: 1140px">`;
+  const outline = ['2px 0', '-2px 0', '0 2px', '0 -2px'].map((at) => `drop-shadow(${at} 0 #fff)`).join(' ');
   const ART = {
-    'shot-1-ask': shot('Change any website just by <mark>asking</mark>', 'It’s still changed the next time you visit.', 'ask', 'en.wikipedia.org'),
-    'shot-2-ideas': shot('Pick an idea, or <mark>type your own</mark>', 'BeeDazzle’s AI does the rest. Free to start.', 'ideas', 'en.wikipedia.org'),
-    'shot-3-look': shot('Make every site <mark>yours</mark>', 'Dark and cozy, pink and girly, bigger text, no clutter.', 'dark', 'en.wikipedia.org'),
-    'shot-4-mods': shot('Or start with <mark>a mod</mark>', 'This is Last light, on Google Calendar. One click installs it.', 'mod', 'calendar.google.com'),
-    'shot-5-off': `<div class="frame shot split"><div class="text"><h1>Change your mind <mark>any time</mark></h1>
-        <p>Turn a change off, or undo the last one.</p></div>
-        <div class="panel"><img src="${X}off.webp"></div></div>`,
-    'tile-small': `<div class="frame tile"><span class="word">BeeDazzle</span>
-        <p>Change any website just by asking.</p></div>`,
-    'marquee': `<div class="frame marquee"><div class="text"><div class="brand">${mark(52)}<span class="word">BeeDazzle</span></div>
-        <h1>Bee the change you want to <mark>see</mark></h1><p>Change any website just by asking.</p></div>
-        <div class="window"><div class="bar">en.wikipedia.org</div><img src="${X}ask.webp"></div></div>`,
+    // The same page before and after, cut by one slanted line.
+    'shot-1-ask': `<div class="frame"><h1 class="top">Change any website just by asking</h1>
+      ${page('en.wikipedia.org', `${wide('wikipedia-before')}<img src="${X}wikipedia-pink.webp" alt="" style="width: 1140px; clip-path: polygon(50% 0, 100% 0, 100% 100%, 41% 100%)">
+        <svg width="1140" height="817"><path d="M570 0L467 817" stroke="#000" stroke-width="5"/></svg>`)}
+      <div class="asked"><img src="${X}ask.webp" alt=""></div>${cat('wand', 'left: 516px; top: 392px; width: 384px')}</div>`,
+    'shot-2-work': `<div class="frame" style="--bg: var(--lilac)"><h1 style="left: 76px; top: 126px; font-size: 120px">Your<br>bee-cat<br>gets to<br>work</h1>
+      <div class="sub" style="left: 80px; top: 612px">No code. Free to start.</div>
+      <div class="window" style="left: 656px; top: 46px; width: 536px; height: 784px; border-radius: 26px"><img src="${X}working.webp" alt="" style="width: 536px; display: block"></div></div>`,
+    'shot-3-mods': `<div class="frame" style="--bg: var(--pink)"><h1 class="top" style="top: 36px">Or pick a ready-made one</h1>
+      ${mod('last-light', 'Last light', 'Google Calendar', 52, 170)}${mod('illuminated', 'Illuminated', 'Wikipedia', 456, 170)}${mod('hours', 'Hours, not pounds', 'Amazon', 860, 170)}
+      ${mod('hive', 'Hive', '2048', 52, 482)}${mod('shorts-break-up', 'Shorts break-up', 'YouTube', 456, 482)}${mod('whales', 'Whales', 'Canvas', 860, 482)}</div>`,
+    'shot-4-record': `<div class="frame" style="--bg: var(--purple); color: #fff"><h1 class="top" style="font-size: 88px">Turn a playlist into a record shop</h1>
+      ${page('open.spotify.com', wide('mod-record-room'), 'background: #000')}
+      ${cat('dance', `left: -14px; top: 478px; width: 330px; filter: ${outline}`)}<div class="tag" style="bottom: 26px">Ready-made: Record room</div></div>`,
+    'shot-5-cookie': `<div class="frame" style="--bg: var(--sky)"><h1 class="top">Fight the cookie banners</h1>
+      ${page('www.gov.uk', wide('mod-cookie-boss'))}
+      ${cat('chase', 'left: -62px; top: 176px; width: 600px')}<div class="tag" style="bottom: 78px">Ready-made: Cookie boss</div></div>`,
+    'marquee': `<div class="frame" style="width: 1400px; height: 560px"><h1 style="left: 76px; top: 120px; font-size: 146px; font-weight: 650">BeeDazzle</h1>
+      <div class="sub" style="left: 86px; top: 296px; font-size: 52px; line-height: 1.08; letter-spacing: -0.035em">Change any website<br>just by asking.</div>
+      ${page('en.wikipedia.org', `<img src="${X}wikipedia-before.webp" alt="" style="width: 880px; clip-path: polygon(0 0, 32% 0, 14% 100%, 0 100%)">
+        <img src="${X}wikipedia-pink.webp" alt="" style="width: 880px; left: -320px; clip-path: polygon(68.4% 0, 100% 0, 100% 100%, 50.4% 100%)">
+        <svg width="880" height="631"><path d="M282 0L123 631" stroke="#000" stroke-width="5"/></svg>`, 'left: 800px; top: 62px; width: 560px; height: 560px')}
+      ${cat('wand', 'left: 600px; top: 226px; width: 370px')}</div>`,
+    'tile-small': `<div class="frame" style="width: 440px; height: 280px"><h1 style="left: 0; right: 0; top: 22px; text-align: center; font-size: 88px; font-weight: 650">BeeDazzle</h1>
+      ${cat('wave', 'left: 92px; top: 94px; width: 256px')}</div>`,
     'icon-store': `<div class="icon"><img src="../extension/icons/cat-bee.png" width="96" height="96" alt=""></div>`,
   };
   const name = new URLSearchParams(location.search).get('a') ?? 'shot-1-ask';

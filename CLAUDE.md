@@ -38,7 +38,7 @@ the app on the same computer. Names: `bd_` token prefixes, `beedazzle-*` runtime
   update checks offer new versions and turn off mods BeeDazzle took down; "Share publicly" hands a draft to the website.
   The panel and the menu wear the site's look (white, black type, honey yellow #FFD739, a serif for headings)
   and follow the system light/dark setting; the menu's glow is honey. store/art.html (the Chrome Web Store images,
-  `bash store/render.sh`) follows the same look.
+  `bash store/render.sh`) is louder: one strong color a picture, black outlines and a bee-cat.
 - `extension/featured/`: the six built-in mods (Record room, Liftoff, Next up, Garden, Pollinate, Last light), shipped in the
   extension and the app (featured-mods.js, desktop/featured.mjs); docs/SHOWCASE.md has the details. Record room's script is
   built: edit script.js, space.js or the shaders, then `node scripts/build-record-room.mjs`. Its 3D data (record-room.bin) is
