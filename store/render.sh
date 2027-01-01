@@ -17,7 +17,7 @@ render() { # name width height
   echo "$out/$1.png"
 }
 
-for s in shot-1-ask shot-2-ideas shot-3-look shot-4-mods shot-5-off; do render "$s" 1280 800; done
+for s in shot-1-ask shot-2-work shot-3-mods shot-4-record shot-5-cookie; do render "$s" 1280 800; done
 render tile-small 440 280
 render marquee 1400 560
 render icon-store 128 128

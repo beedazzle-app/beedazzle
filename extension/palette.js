@@ -310,9 +310,21 @@
     }
   });
 
+  // While the menu is open the background knows it, by this port and nothing else: a reload of the extension would
+  // leave a menu that can't send what is typed in it. The background's worker may stop meanwhile, which closes the port.
+  let port = null;
+  function open() {
+    if (port || !host.isConnected) return;
+    try {
+      port = chrome.runtime.connect({ name: 'menu' });
+      port.onDisconnect.addListener(() => { port = null; setTimeout(open, 500); });
+    } catch {} // the extension was updated or removed
+  }
+
   function toggle_(show = !host.isConnected) {
     if (show) {
       document.documentElement.append(host);
+      open();
       document.addEventListener('mousedown', outside, true);
       sel = -1;
       glow(waiting ? WORKING : LANDING);
@@ -321,6 +333,8 @@
       send({ type: 'beedazzle-track', event: 'palette_opened' }); // usage analytics: that it opened, nothing more
     } else {
       host.remove();
+      port?.disconnect();
+      port = null;
       document.removeEventListener('mousedown', outside, true);
     }
   }

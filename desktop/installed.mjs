@@ -15,9 +15,10 @@ const DISABLED_NATIVE = 'Turned off. Saved changes are kept and no longer applie
 // never causes it to reopen; a refused quit is never escalated to a force-quit.
 // Apps: discord, notion, enabled mac:<bundleID> apps (macOS) and app:<slug> apps
 // (Linux/Windows), which are reconciled while enabled and keep a disabled entry after.
-// Linux/Windows: an enabled app keeps one port, and the adapter changes its launchers (where it
-// can) to open it with that port, so an app opened from its menu, dock or at login is connected
-// without a restart. Disabling puts the launchers back.
+// Linux/Windows: an enabled app keeps one port. On Linux the adapter also changes its launchers
+// (where it can) to open it with that port, so an app opened from its menu, dock or at login is
+// connected without a restart; disabling puts them back. On Windows and the Mac shortcuts stay as
+// they are: an app opened by hand waits for Restart in BeeDazzle.
 // Windows apps with no web frontend (`native`, injection.mjs's RuntimeInjection) are never
 // restarted: enabling marks them, and while they run the native engine attaches to them and puts
 // their saved changes back each time they start.

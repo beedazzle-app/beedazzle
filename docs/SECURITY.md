@@ -9,6 +9,10 @@ support@beedazzle.app, please not in a public issue.
   chats, saved changes) is open to its own pages and background only, not to content scripts. The one that applies
   CSS changes asks the background and gets the CSS of its own site's changes, nothing else. The Ctrl+Shift+K menu can
   ask only from a tab where the person opened it, for that tab, and can switch only the changes on that page.
+  While it is open it holds a port to the background, which says only that it is open: no message goes through it either
+  way, and a web page can't open one. The most it can do is make an update of the extension wait.
+- The extension installs its own updates (extension/self-update.js): only what the Chrome Web Store has already handed to
+  Chrome, with no permission for it, and only while nothing of the extension is in use.
 - A request answered in the cloud (BeeDazzle AI or the person's own key) stays on the site it was asked on: it stops when
   the tab goes to another site, and it can edit or delete only the changes on that page. A change of its that runs
   code, or loads something from an address, on other sites too is saved switched off, for the person to check and

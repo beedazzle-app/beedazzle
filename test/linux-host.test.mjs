@@ -218,6 +218,17 @@ test('a message sent while a chat works goes into that work, and answers in the 
   } finally { await shell.stop?.(); }
 });
 
+test('the line that BeeDazzle is restarting goes once it is back, and another error stays', async () => {
+  const { shell, companion } = await shellFixture();
+  const back = () => new Promise(r => setTimeout(r, 1100));
+  try {
+    companion.child.emit('exit', null, 'SIGTERM'); assert.equal(shell.view().error, 'BeeDazzle stopped (exit SIGTERM) and is restarting.');
+    await back(); companion.emit({ type: 'listening' }); await tick(); assert.deepEqual([shell.view().companion, shell.view().error], ['running', '']);
+    companion.child.emit('exit', 1, null); assert.match(shell.view().error, /exit 1/); shell.change({ error: 'Not enough space.' });
+    await back(); companion.emit({ type: 'listening' }); await tick(); assert.equal(shell.view().error, 'Not enough space.');
+  } finally { await shell.stop?.(); }
+});
+
 test('the shell starts the companion with agent folders on PATH and answers host requests through the adapter', async () => {
   const { shell, calls, companion, dataDir, spawnArgs } = await shellFixture();
   try {

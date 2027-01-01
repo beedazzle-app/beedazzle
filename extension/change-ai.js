@@ -12,6 +12,7 @@
 import { AI_LIMITS } from './ai-jobs.mjs';
 import { loadBalance } from './credits.js';
 import { getMods } from './shared.js';
+import { hold } from './self-update.js';
 
 const DEFAULT_API = 'https://api.beedazzle.app';
 const TOKEN = /^bd_(desktop|browser)_[A-Za-z0-9]+$/;
@@ -66,12 +67,12 @@ export function forgetAiAllowed(id) {
 // Opens the window that asks, once per change while the browser is open: on the tab the person is looking at.
 let asking = Promise.resolve();
 function askPerson(mod, tab) {
-  asking = asking.then(async () => {
+  asking = asking.then(() => hold(async () => {
     const { aiAsked = [] } = await chrome.storage.session.get('aiAsked');
     if (aiAsked.includes(mod.id) || !tab?.active) return;
     await chrome.storage.session.set({ aiAsked: [...aiAsked, mod.id] });
     await chrome.windows.create({ type: 'popup', width: 480, height: 740, focused: true, url: `ai-allow.html?change=${encodeURIComponent(mod.id)}` });
-  }).catch(() => {});
+  })).catch(() => {});
   return asking;
 }
 
@@ -103,11 +104,11 @@ function keepAnswer(id, hash, answer) {
     map.set(hash, answer);
     while (map.size > KEPT) map.delete(map.keys().next().value);
     if (saving.has(id)) return;
-    saving.set(id, setTimeout(async () => {
+    saving.set(id, setTimeout(() => hold(async () => {
       saving.delete(id);
       // Deleted meanwhile: nothing of it stays.
       if ((await getMods())[id]) await chrome.storage.local.set({ [answersKey(id)]: Object.fromEntries(map) }).catch(() => {});
-    }, 500));
+    }), 500));
   });
 }
 
@@ -123,6 +124,9 @@ const waiting = new Map(); // change and hash -> Promise of the answer, so the s
 let running = 0;
 const ready = []; // batches waiting for a request to end
 let paused = { until: 0, why: null }; // after a refusal: nobody is asked again for a while
+
+/** Whether a text is being asked about, or an answer waits to be kept. */
+export const aiBusy = () => waiting.size > 0 || saving.size > 0;
 
 /** After signing in, or a new plan: look again at once. */
 export const resumeAi = () => (paused = { until: 0, why: null });

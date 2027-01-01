@@ -5,7 +5,7 @@ export const featured = Object.freeze([
   ['liftoff', 'Liftoff', 'discord.com', 'A rocket launch behind your own Discord workspace.', 'discord'],
   ['shuffle', 'Next up', 'linear.app', 'Spin a wheel of real issues in the current Linear list.', 'linear'],
   ['orbit', 'Garden', 'x.com', 'Brush through swaying pixel vines, birds and butterflies. See account regions and quick follow controls on X.'],
-  ['pollinate', 'Pollinate', 'x.com', 'A burst of bees and pollen drifts away from every Like.'],
+  ['pollinate', 'Pollinate', 'x.com', 'Like a post and bees fly out to build a honeycomb.'],
   ['alpine', 'Last light', 'calendar.google.com', 'Mountain light, glass event cards and a swaying quarter-hour drag guide.'],
 ].map(([key, name, host, description, app = null]) => Object.freeze({ key, name, host, description, app })));
 
@@ -28,7 +28,7 @@ export function feature(key) {
 export function partsFor(key) {
   feature(key);
   return [
-    ...(key === 'pollinate' ? [] : ['style.css']),
+    'style.css',
     ...(key === 'liftoff' ? [] : [key === 'needle' ? 'room.min.js' : 'script.js']),
     ...(['liftoff', 'alpine'].includes(key) ? ['photo.avif'] : []),
   ];

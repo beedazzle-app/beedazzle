@@ -1,0 +1,13 @@
+/* Pollinate: the comb under the Post button. */
+.bd-comb { position: fixed; z-index: 4; width: 0; height: 0; font: 400 13px/17px system-ui, sans-serif; }
+.bd-comb svg { position: absolute; top: -4px; left: 0; transform: translateX(-50%); overflow: visible; filter: drop-shadow(0 3px 5px rgb(90 50 0 / .28)); pointer-events: none; }
+.bd-comb a.bd-cell { cursor: pointer; pointer-events: auto; outline: none; }
+.bd-comb .bd-ring { stroke: transparent; stroke-width: 1.6; }
+.bd-comb a.bd-cell:hover .bd-ring, .bd-comb a.bd-cell:focus-visible .bd-ring { stroke: #fffbe0; }
+.bd-comb-label { position: absolute; transform: translateY(-50%); width: max-content; max-width: 230px; padding: 8px 11px 9px; border-radius: 10px; background: #2a1c08; color: #ffeec2; box-shadow: 0 6px 18px rgb(60 35 0 / .3); pointer-events: none; }
+.bd-comb-label b { display: block; color: #ffce4a; font-weight: 700; }
+.bd-comb-air { position: fixed; left: 0; top: 0; width: 0; height: 0; z-index: 2147483645; pointer-events: none; }
+.bd-comb-glow { position: absolute; z-index: 1; pointer-events: none; box-shadow: inset 0 0 0 3px #ffbf2a, inset 0 0 34px rgb(255 191 42 / .38); }
+@media print { .bd-comb, .bd-comb-air { display: none; } }
+/* A low window: every row of the menu gives up a few px, and the comb gets the room. */
+html[data-bd-comb-room] header nav > * + *, html[data-bd-comb-room] header nav > div:only-child > * + *, html[data-bd-comb-room] [data-app-frame-nav] nav > * + * { margin-top: var(--bd-comb-room) !important; }

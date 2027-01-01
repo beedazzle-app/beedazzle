@@ -30,7 +30,7 @@ over by themselves. A new extension version goes out by uploading its `--store` 
 
 ## Package
 
-Upload `dist/beedazzle-0.15.0.zip`. Name, summary, version and icons come from the manifest.
+Upload `dist/beedazzle-0.15.1.zip`. Name, summary, version and icons come from the manifest.
 The name says what BeeDazzle does ("BeeDazzle: change any website with AI") because people search the store and Google
 for that, not for "BeeDazzle"; `short_name` keeps it "BeeDazzle" where Chrome has little room.
 
@@ -87,13 +87,13 @@ To use Claude Code or Codex instead, install the BeeDazzle app (beedazzle.app/do
 
 Privacy: with the app, pages go from Chrome to your own computer and then only to your agent's provider. Signed in to BeeDazzle, the changes you save are kept in your account so your other computers have them. Through your BeeDazzle account, page content passes through our server on its way to the agent you connected and is not stored. With BeeDazzle AI, your conversation and the page content it needs go through our server to Amazon Bedrock, which runs the model and keeps nothing, except what its automatic check flags as abuse, for up to 30 days; we keep the chat's text so you can read it on your dashboard, until you delete it. A change that uses AI by itself, such as one that turns posts into plain English, sends words from its pages to our server and Amazon Bedrock only after you allow it for that change; those words and the answers aren't kept, unless that check flags them. BeeDazzle counts which of its features are used (never what you type or the pages you visit) to make it better; turn off "Share usage analytics" in the panel's menu to stop it. Full policy: https://beedazzle.app/privacy
 
-In the pictures: "Honey bee" by Wikipedia contributors (CC BY-SA 4.0), with the photo "The Lone Pollinator" by Tanner Smida (CC BY 4.0), both restyled with BeeDazzle; mountain photo by Tobias Bjørkli (Pexels).
+In the pictures: "Honey bee" and "Ada Lovelace" by Wikipedia contributors (CC BY-SA 4.0) and the photo "The Lone Pollinator" by Tanner Smida (CC BY 4.0), restyled with BeeDazzle; mountain photo by Tobias Bjørkli (Pexels); GOV.UK, Open Government Licence v3.0.
 ```
 
 - **Category:** Developer Tools
 - **Language:** English (United States)
 - **Store icon:** `store/images/icon-store.png` (128x128, the bee-cat at 96x96 with transparent padding)
-- **Screenshots (1280x800):** `shot-1-ask.png`, `shot-2-ideas.png`, `shot-3-look.png`, `shot-4-mods.png`, `shot-5-off.png`, in this order
+- **Screenshots (1280x800):** `shot-1-ask.png`, `shot-2-work.png`, `shot-3-mods.png`, `shot-4-record.png`, `shot-5-cookie.png`, in this order
 - **Small promo tile (440x280):** `tile-small.png`
 - **Marquee promo tile (1400x560, optional):** `marquee.png`
 - **Official URL / Homepage URL:** https://beedazzle.app
@@ -102,9 +102,17 @@ In the pictures: "Honey bee" by Wikipedia contributors (CC BY-SA 4.0), with the 
 
 ### Pictures
 
-Everything in `store/shots/` is real: the extension's own panel in Chrome, 1440x900 at 2x, on Wikipedia's "Honey bee", with what BeeDazzle AI
-really answered and the changes it really wrote (30 and 31 December 2026), and the mod Last light on a Google Calendar made for it. Never put a made-up page or
-answer in their place. When the panel changes, take them again the same way. The description's last line credits what is in them: keep it as long as they are used.
+Everything in `store/shots/` is real. Never put a made-up page, answer, cover or song in its place.
+
+- `wikipedia-before`, `wikipedia-pink`: Wikipedia's "Honey bee", without and with the change BeeDazzle AI wrote for "Make it pink and girly, with little
+  hearts" (31 December 2026). `ask` is the panel's own box with those words, and `working` the panel while it made that change: the recorded run replayed by
+  `test/visual/quickpanel.html?state=play&run=2`, 400x560 at 3x. The request shown is always the one that was asked for that result.
+- `mod-*`: public mods from beedazzle.app/mods running on their real sites, each cropped to what the picture shows. In `mod-cookie-boss` the government's logo
+  is covered with the bar's own blue. They are called ready-made, so nobody thinks that one request makes them.
+- `cat-*`: stills of BeeDazzle's bee-cat animations.
+
+The store shows screenshots at 640x400: look at a new one at half size before it goes in. When the panel changes, take `ask` and `working` again. "Free to start"
+is true only while every new account gets free AI. The description's last line credits what is in the pictures: keep the two in step.
 
 ## Privacy practices
 

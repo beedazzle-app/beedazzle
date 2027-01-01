@@ -125,6 +125,23 @@ test('the window itself', { skip: !chromium && 'needs Playwright' }, async t => 
     undo('s3'); await settle('Darker'); undo('s2'); await settle('Dark');
     assert.deepEqual((await rows())[0], ['Dark', true, false, false]);
   });
+  await t.test('signed out: Sign in first, but an app opens for another agent and for changes saved in it', async () => {
+    const { page, shell, sent } = await open({ empty: true }); const at = name => page.locator('#apps .row', { hasText: name }).first().click();
+    const shows = title => page.locator('#thread .welcome h2', { hasText: title }).waitFor(), button = name => page.locator('#thread .welcome').getByRole('button', { name, exact: true });
+    // Someone new, whatever the app is doing.
+    for (const app of ['Discord', 'Slack', 'Obsidian', 'Visual Studio Code']) { await at(app); await shows('Change any app by asking'); }
+    // An agent of their own needs the app open, not an account.
+    shell.change({ connections: [{ id: 'k1', name: 'My agent' }] });
+    await shows('What should change in Visual Studio Code?'); await button('Open Visual Studio Code').click(); assert(sent.includes('open-app'));
+    await at('Slack'); await shows('Restart Slack to change it'); await at('Discord'); await shows('Change any app by asking');
+    // Without one, only the app that has changes.
+    await at('Slack'); shell.change({ connections: [] }); await shows('Change any app by asking');
+    shell.mods.slack = [{ id: 's1', name: 'Quiet Slack', enabled: true }]; shell.publish(); await shows('Restart Slack to change it');
+    await at('Obsidian'); await shows('Change any app by asking');
+    // Its page follows at once when the person signs in, or picks an agent of their own.
+    await button('Sign in').click(); await shows('Approve this computer'); shell.command({ type: 'account-cancel' }); await shows('Change any app by asking');
+    shell.change({ agents: shell.state.agents.map(a => a.name === 'claude' ? { ...a, installed: true, ready: true } : a), selectedAgent: 'claude' }); await shows('Open Obsidian to change it');
+  });
   await t.test('a new person adds BeeDazzle to Chrome from the home page', async () => {
     const { page, sent } = await open({ ai: 'free' });
     await page.getByRole('button', { name: 'Add BeeDazzle to Chrome' }).click(); assert(sent.includes('open-extension-store'));

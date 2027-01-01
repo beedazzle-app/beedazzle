@@ -9,17 +9,22 @@ import { loadBalance } from './credits.js';
 import Anthropic from './lib/anthropic.mjs';
 import { companionLoop, earlier, companionChat, companionFetch, startApp, appRunning, shareAccount } from './companion.js';
 import { track, flushAnalytics, refreshAccount, identify } from './analytics.js';
-import { backToMod, startHub } from './hub.js';
-import { askAi, forgetGone, isAsk, resumeAi } from './change-ai.js';
+import { backToMod, installing, startHub } from './hub.js';
+import { aiBusy, askAi, forgetGone, isAsk, resumeAi } from './change-ai.js';
 import { Inbox } from './inbox.js';
 import { clearOldPreviews, startPreview } from './preview.js';
 import { beginWork, endWork, workEvent } from './working.js';
 import { syncChanges, syncIfStale, syncSoon } from './sync.js';
+import { debugging } from './cdp.js';
 import { isPackaged } from './featured-mods.js';
 import { isRecordRoomRequest, readRecordRoom } from './featured/needle/asset.js';
 import { MENU_MESSAGES, fromMenu, fromOwnPage, menuOpened, startPages } from './pages.js';
+import { FIRST_TRY_MS, SCRIPTS_MS, comeBack, hold, renewPages, startSelfUpdate, used, using } from './self-update.js';
 
 const VERSION = chrome.runtime.getManifest().version;
+// After an update that this extension installed itself: what the reload took from session storage comes back.
+const selfUpdated = comeBack().catch(() => false);
+selfUpdated.then((yes) => yes && badge());
 const LOCAL_BRIDGE = 'http://127.0.0.1:8799';
 const BRIDGE_HEADERS = { 'x-beedazzle-panel': '1' };
 const DEFAULT_CLOUD = 'https://api.beedazzle.app';
@@ -58,7 +63,12 @@ async function setStatus(patch) {
 // closing it stops nothing: the icon shows "…" while a request works, then how many replies came in
 // since the panel was last open.
 const panels = new Set();
+const menus = new Set(); // the keybind menu holds a port named 'menu' while it is open; nothing is said through it
 chrome.runtime.onConnect.addListener((port) => {
+  if (port.name === 'menu') {
+    menus.add(port);
+    port.onDisconnect.addListener(() => menus.delete(port));
+  }
   if (port.name !== 'panel') return;
   panels.add(port);
   port.onDisconnect.addListener(() => panels.delete(port));
@@ -101,7 +111,8 @@ async function runCommand(name, input) {
 
 // Runs one call, logs it for the panel, and returns { content, isError, image, meta }. `chat`: the chat of
 // an API mode request, which may not be the last one started.
-async function handleCall(id, name, input = {}, chat, run = runCommand) {
+const handleCall = (...call) => using(() => carryOut(...call));
+async function carryOut(id, name, input = {}, chat, run = runCommand) {
   if (name === 'reply') return runCommand(name, input);
   await editLog((log) => log.push({ id, type: 'tool', tool: name, text: describeTool(name, input), state: 'working' }), chat);
   let outcome;
@@ -132,6 +143,7 @@ let lastAskTab = null;
 // beside it (providers.js errorAction), instead of the addresses in the words. `before`: messages in the log that it
 // doesn't answer yet, since they were sent while it was being written.
 async function showReply(text, error = false, chat, action, before = []) {
+  used();
   await editLog((log) => log.splice(log.findIndex((e) => before.includes(e.id)) >>> 0, 0, { id: `reply-${Date.now()}`, type: error ? 'notice' : 'reply', text: error && text === 'Request cancelled.' ? 'Stopped.' : action === 'add-key' ? creditsSaid(text) : text, ...(action ? { action } : {}) }), chat);
   if (!panels.size) {
     const { unread = 0 } = await chrome.storage.session.get('unread');
@@ -219,7 +231,7 @@ function checkScripts() {
   const was = scriptsState;
   scriptsState = on;
   // Also after a restart of this worker, which doesn't know what the switch was before.
-  if (on) syncScripts().then(scriptsOn).catch((e) => console.warn('BeeDazzle: could not carry on', e?.message));
+  if (on) hold(syncScripts().then(scriptsOn)).catch((e) => console.warn('BeeDazzle: could not carry on', e?.message));
   if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'state', user_scripts: on }));
 }
 setInterval(checkScripts, 3000);
@@ -353,7 +365,7 @@ async function waitForSignIn() {
       if (p.status === 'approved' && DESKTOP_TOKEN.test(p.token ?? '')) {
         await chrome.storage.local.set({ accountToken: p.token });
         shareAccount().catch(() => {}); // and the app, if it isn't signed in yet
-        await signInOver(now, true);
+        await hold(signInOver(now, true));
       } else if (p.status === 'approved') {
         // A server from before dictation sign-ins ignores `client` and links a browser instead. That
         // token can't dictate and isn't kept, so say what happened rather than "expired".
@@ -401,10 +413,10 @@ async function accountSignOut() {
 }
 
 // Sends a request typed before the sign-in, on the site it was typed for.
-async function sendLater({ text, tabId, host, from }) {
+const sendLater = ({ text, tabId, host, from }) => using(async () => {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
-  if (tab && siteOf(tab.url) === host) sendForThem(text, tab, from);
-}
+  if (tab && siteOf(tab.url) === host) await sendForThem(text, tab, from);
+});
 // A request nobody is waiting on in a page: what went wrong goes in its chat.
 const sendForThem = (text, tab, from) => sendChat(text, tab, false, from).catch(async (e) => {
   track('error', { type: 'request', message: e?.message || String(e) });
@@ -414,7 +426,7 @@ const sendForThem = (text, tab, from) => sendChat(text, tab, false, from).catch(
 // ---------- the first try ----------
 // welcome.js sends its tab to a site and leaves what was picked there in session storage (`firstTry`). Once that
 // tab has that site, the request goes out as if typed in the panel: once, with or without the panel open.
-const FIRST_TRY_MS = 5 * 60 * 1000; // a site may first ask about cookies, or a sign-in of its own
+// (FIRST_TRY_MS: a site may first ask about cookies, or a sign-in of its own.)
 async function runFirstTry(tabId) {
   const found = await navigator.locks.request('beedazzle-first-try', async () => {
     const { firstTry } = await chrome.storage.session.get('firstTry');
@@ -432,7 +444,7 @@ async function runFirstTry(tabId) {
   });
   if (found) await sendForThem(found.text, found.tab, 'welcome');
 }
-chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === 'complete') runFirstTry(tabId).catch(() => {}); });
+chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === 'complete') hold(runFirstTry(tabId)).catch(() => {}); });
 
 // ---------- Allow User Scripts, when a change needs it ----------
 // CSS works without Chrome's switch, so it is asked for only when a change's JavaScript was refused for it. The
@@ -440,7 +452,6 @@ chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === 'comple
 const asks = new Map(); // chat -> { text, tab, from, refused }: requests from here that are being worked on
 const SCRIPTS_REFUSED = 'Not saved: Chrome’s Allow User Scripts is off, and JavaScript needs it. If CSS alone can do all of what was asked, save that instead. Otherwise stop here and say in one short sentence what the change will do: BeeDazzle shows the user the switch under your answer and sends you this request again once it is on.';
 const SCRIPTS_CARD = 'This change needs Allow User Scripts, a switch in Chrome.';
-const SCRIPTS_MS = 60 * 60 * 1000; // later than this, a request isn't sent again by itself
 const wantedScripts = async () => (await chrome.storage.session.get('scriptsWanted')).scriptsWanted ?? {};
 // Something needs the switch: a request that waits for it, or a saved change that is on (from another computer, say).
 const switchNeeded = async () => Object.keys(await wantedScripts()).length > 0 || Object.values(await getMods()).some((m) => m.enabled !== false && !!m.js?.trim());
@@ -523,7 +534,7 @@ async function watchSwitch() {
   }
 }
 
-// The switch is on: back to the page, and the requests that waited for it carry on.
+// The switch is on (within SCRIPTS_MS): back to the page, and the requests that waited for it carry on.
 async function scriptsOn() {
   const { scriptsTab, scriptsBack } = await chrome.storage.session.get(['scriptsTab', 'scriptsBack']);
   if (!scriptsBack && !Object.keys(await wantedScripts()).length) return;
@@ -622,7 +633,8 @@ function runFinished(key, { ok, stopped = false, stats } = {}) {
 // `interrupt`: the panel sent this while the agent works on its chat's request. BeeDazzle AI and an own key get it at
 // once, in the middle of their work (inbox.js); an agent in the app stops first.
 // `from`: where it was typed (the panel, Advanced settings or the keybind menu), for analytics.
-async function sendChat(text, tab, interrupt = false, from = 'panel') {
+const sendChat = (...message) => using(() => send(...message));
+async function send(text, tab, interrupt = false, from = 'panel') {
   const mods = (await modsFor(tab)).map(modSummary);
   const { pageErrors = [] } = await chrome.storage.session.get('pageErrors');
   await chrome.storage.session.set({ pageErrors: [] });
@@ -722,7 +734,7 @@ function apiStart(text, tab, chat, from) {
   // the answer as far as it is written.
   const run = { stop: new AbortController(), started: Date.now(), inbox: new Inbox(), ask, later: [], next: [], reply: '' };
   apiRuns.set(chat, run);
-  run.over = apiAsk(text, tab, chat, from, run).then(() => { run.inbox.end(); return askedFor(chat, true, ask); }, async (e) => {
+  run.over = using(apiAsk(text, tab, chat, from, run).then(() => { run.inbox.end(); return askedFor(chat, true, ask); }, async (e) => {
     const waited = run.inbox.end(), stopped = run.stop.signal.aborted;
     askedFor(chat, false, ask);
     runFinished(chat, { ok: false, stopped });
@@ -735,7 +747,7 @@ function apiStart(text, tab, chat, from) {
     track('error', { type: 'provider', message: providerErrorText(e) ?? 'API error' });
     const action = errorAction(e);
     return showReply(providerErrorText(e) ?? `API error: ${e?.message || e}`, !!action, chat, action);
-  });
+  }));
 }
 
 // Starts the BeeDazzle app (paired with this browser) and waits until it reports in with its agents.
@@ -871,8 +883,10 @@ chrome.commands.onCommand.addListener(async (command) => {
   const tab = await activeTab('focused');
   if (!editable(tab)) return;
   try {
-    await menuOpened(tab);
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['palette.js'] });
+    await using(async () => {
+      await menuOpened(tab);
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['palette.js'] });
+    });
   } catch (e) {
     console.warn('BeeDazzle: could not open the menu here', e?.message);
   }
@@ -895,7 +909,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 function onRequest(msg, sender, reply, menu) {
   const tabFor = async () => (menu ? sender.tab : msg.tabId != null ? chrome.tabs.get(msg.tabId) : activeTab('focused'));
   const answer = (p) => {
-    p.then((v) => reply(v ?? { ok: true }), (e) => reply({ ok: false, error: String(e?.message || e) }));
+    hold(p).then((v) => reply(v ?? { ok: true }), (e) => reply({ ok: false, error: String(e?.message || e) }));
     return true;
   };
   switch (msg?.type) {
@@ -946,7 +960,8 @@ function onRequest(msg, sender, reply, menu) {
       // `start`: only start it (to pair); otherwise also wait for it to connect.
       return answer(msg.start ? startApp() : openApp());
     case 'beedazzle-open-panel':
-      return answer(tabFor().then((tab) => chrome.sidePanel.open({ windowId: tab.windowId })));
+      // The menu's click counts for this turn only: a wait before open(), even for a promise that is ready, and Chrome refuses.
+      return answer(menu ? chrome.sidePanel.open({ windowId: sender.tab.windowId }) : tabFor().then((tab) => chrome.sidePanel.open({ windowId: tab.windowId })));
   }
   return false;
 }
@@ -1098,7 +1113,8 @@ chrome.windows.onFocusChanged?.addListener((id) => { if (id !== chrome.windows.W
 chrome.runtime.onInstalled.addListener(start);
 // First install: back to the mod's page somebody came from, or welcome.html, to sign in and pick a first change.
 chrome.runtime.onInstalled.addListener(async ({ reason, previousVersion }) => {
-  if (reason === 'update' && previousVersion !== VERSION) track('extension_updated', { reason, previous_version: previousVersion });
+  if (reason === 'update') renewPages().catch(() => {});
+  if (reason === 'update' && previousVersion !== VERSION) track('extension_updated', { reason, previous_version: previousVersion, self: await selfUpdated });
   if (reason !== 'install') return;
   track('extension_installed', { reason });
   if (!(await backToMod())) chrome.tabs.create({ url: chrome.runtime.getURL('welcome.html') });
@@ -1109,5 +1125,15 @@ startHub({ showScripts });
 clearOldPreviews().catch(() => {});
 // What pages get: their changes' CSS, and nothing else of what is stored (pages.js).
 startPages();
+// Its own updates, when nothing below is going on (self-update.js has the rules).
+startSelfUpdate((now) => ({
+  mode: status.mode,
+  panels: panels.size, menus: menus.size,
+  runs: allRuns()?.length ?? 0, busy: !!status.busy, opening: !!opening,
+  requests: [...runs].map(([key, r]) => ({ key, started: r.started })),
+  sent: asks.size + appWork.size + replacing.size,
+  linking: linking || !!accountAsking,
+  installing: installing(), asking: aiBusy(), debugging: debugging(now),
+}));
 start();
 

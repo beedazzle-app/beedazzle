@@ -73,7 +73,7 @@ stopped }` to the reply it hands the extension); a request from the app's window
 | Event | Sent by | Properties |
 |---|---|---|
 | `extension_installed` | extension | `reason: "install"` |
-| `extension_updated` | extension | `reason: "update"`, `previous_version` |
+| `extension_updated` | extension | `reason: "update"`, `previous_version`, `self` (true when the extension installed it itself while nobody was using it, false when Chrome did, at a restart) |
 | `app_opened` | app | `shell` (`mac`, `linux`, `windows`) |
 | `welcome_seen` | extension | `view`: `start` (asks to sign in) or `ready` (signed in: pick a first change) of the page a new install opens |
 | `sign_in_started` | extension | `from`: `welcome`, `panel`, `advanced settings` or `palette` |

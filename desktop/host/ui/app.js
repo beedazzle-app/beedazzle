@@ -645,7 +645,7 @@ function renderThread(app, another) {
   const chatId = chatOf(current), loading = !!chatId && !state.messages?.[chatId];
   const chat = state.messages?.[chatId] || [];
   const run = runHere();
-  const key = JSON.stringify([current, chatId, loading, app?.state, app?.changes, state.browserConnected, state.lastChange?.[current], chat.map(m => [m.id, m.undone]), !!state.account?.signedIn, !!state.credits?.plans, (state.mods?.[current] || []).map(m => [m.id, modOn(m)])]);
+  const key = JSON.stringify([current, chatId, loading, app?.state, app?.changes, state.browserConnected, state.lastChange?.[current], chat.map(m => [m.id, m.undone]), !!state.account?.signedIn, needsSignIn(), state.account?.linking?.code, state.account?.message, !!state.connections?.length, !!state.credits?.plans, (state.mods?.[current] || []).map(m => [m.id, modOn(m)])]);
   if (key !== threadKey) {
     const fresh = !threadKey.startsWith(JSON.stringify([current, chatId]).slice(0, -1) + ',');
     threadKey = key;
@@ -811,6 +811,9 @@ function message(m, app, undoable) {
 
 // Someone new: BeeDazzle AI is where requests go, and it needs their account first.
 const needsSignIn = () => state.selectedAgent === 'beedazzle' && !!agentOf('beedazzle') && !state.account?.signedIn;
+// Signed out, an app that isn't open for BeeDazzle still shows how to open it to those who don't need an account for it:
+// another agent on this computer has a connection, or changes are saved in the app already.
+const opensSignedOut = app => app?.group === 'ready' && app.state !== 'ready' && (!!state.connections?.length || !!state.mods?.[app.id]?.length);
 const ownAgentLink = () => el('button', { class: 'link', type: 'button', text: 'Use Claude Code or Codex', onclick: () => openSettings() });
 function signInWelcome() {
   const { linking, message } = state.account || {}, mark = el('img', { src: '/icon.png', alt: '', width: 52, height: 52, class: 'mark' });
@@ -822,7 +825,7 @@ function signInWelcome() {
     el('div', { class: 'actions' }, el('button', { class: 'button primary', type: 'button', text: 'Sign in', onclick: () => act('account-link') })), ownAgentLink());
 }
 function welcome(app, another) {
-  if (needsSignIn() && (another || app.group !== 'other')) return signInWelcome();
+  if (needsSignIn() && (another || app.group !== 'other') && !opensSignedOut(app)) return signInWelcome();
   if (another) return el('div', { class: 'welcome' }, appIcon(null, 'huge'),
     el('h2', { text: 'Change another app' }),
     el('p', { text: 'BeeDazzle can change apps built on web technology (Electron or Chromium), like Discord, Slack and Visual Studio Code. Name the app and say what should change; BeeDazzle finds it and checks whether it can connect.' }));
