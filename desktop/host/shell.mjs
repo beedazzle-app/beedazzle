@@ -466,18 +466,20 @@ export class Shell {
     child.stderr.on('data', b => { this.stderr = (this.stderr + b).slice(-2000); });
     child.stdin.on('error', () => {});
     child.on('error', e => this.change({ companion: 'stopped', error: `BeeDazzle couldn’t start: ${e.message}` }));
-    child.on('exit', code => {
+    child.on('exit', (code, signal) => {
       if (this.child !== child) return;
       this.child = null;
       for (const [id, p] of this.pending) { clearTimeout(p.timer); p.reject(fail('BeeDazzle stopped before answering.')); this.pending.delete(id); }
       this.endAsks('BeeDazzle stopped before answering.');
       if (this.stopping) return;
-      this.analytics.track('error', { type: 'companion', message: `the companion stopped (exit ${code})` });
+      const how = code ?? signal; // a signal: something else ended it
+      this.analytics.track('error', { type: 'companion', message: `the companion stopped (exit ${how})` });
       const recent = this.restarts.filter(t => Date.now() - t < 60000);
       const detail = this.stderr.trim().split('\n').slice(-3).join(' ').slice(-600);
       if (recent.length < 3) {
         this.restarts = [...recent, Date.now()];
-        this.change({ companion: 'starting', runs: [], error: `BeeDazzle stopped (exit ${code}) and is restarting.${detail ? ' ' + detail : ''}` });
+        this.restarting = `BeeDazzle stopped (exit ${how}) and is restarting.${detail ? ' ' + detail : ''}`;
+        this.change({ companion: 'starting', runs: [], error: this.restarting });
         setTimeout(() => { if (!this.stopping) this.startCompanion().catch(e => this.change({ companion: 'stopped', error: e.message })); }, 1000).unref?.();
       } else this.change({ companion: 'stopped', runs: [], error: `BeeDazzle keeps stopping. Quit it and open it again.${detail ? ' ' + detail : ''}` });
     });
@@ -497,7 +499,8 @@ export class Shell {
 
   async receive(m) {
     switch (m.type) {
-      case 'listening': this.change({ companion: 'running' }); break;
+      // Back: the line that it was restarting has done its work.
+      case 'listening': this.change({ companion: 'running', ...(this.restarting && this.state.error === this.restarting ? { error: '' } : {}) }); break;
       case 'status': {
         const agents = (Array.isArray(m.agents) ? m.agents : []).filter(a => AGENTS[a?.name]).map(a => ({ name: String(a.name), installed: !!a.installed, ready: !!a.ready, ...(typeof a.plan === 'string' && /^[a-z_]{1,20}$/.test(a.plan) ? { plan: a.plan } : {}) }));
         const plansChanged = agents.some(a => a.plan !== this.state.agents.find(x => x.name === a.name)?.plan);
